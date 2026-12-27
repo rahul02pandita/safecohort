@@ -8,6 +8,10 @@ import csv
 from pathlib import Path
 
 
+# Keep this checker independent. Tests compare its threshold with the query API.
+MINIMUM = 10
+
+
 def rows(folder, name):
     with open(Path(folder) / f"{name}.csv", encoding="utf-8-sig", newline="") as f:
         yield from csv.DictReader(f)
@@ -25,12 +29,21 @@ def answer(folder):
     # Adult if the 18th birthday is on or before the first metformin day. Text dates compare correctly.
     adults = {p for p, day in first.items() if f"{int(birth[p][:4]) + 18}{birth[p][4:]}" <= day}
     group = adults & diabetes
-    return len({r["PATIENT"] for r in rows(folder, "observations")
+    matches = {r["PATIENT"] for r in rows(folder, "observations")
                 if r["CODE"] == "4548-4" and r["PATIENT"] in group
-                and r["DATE"][:10] > first[r["PATIENT"]] and float(r["VALUE"]) > 5.7})
+                and r["DATE"][:10] > first[r["PATIENT"]] and float(r["VALUE"]) > 5.7}
+    return len(matches) if len(matches) >= MINIMUM else None
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data", required=True)
+    count = answer(parser.parse_args().data)
+    if count is None:
+        print(f"Refused: fewer than {MINIMUM} patients match.")
+    else:
+        print("Answer worked out directly from the raw files:", count)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--data", required=True)
-    print("Answer worked out directly from the raw files:", answer(parser.parse_args().data))
+    main()

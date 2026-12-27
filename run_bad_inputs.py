@@ -6,5 +6,7 @@ from clinical.break_tests import run_bad_inputs
 results = run_bad_inputs()
 for r in results:
     print(f"[{'PASS' if r['passed'] else 'FAIL'}] {r['test']}\n   Input:    {r['input']}\n   Response: {r['response']}")
-    print(f"   Research answer: {r['answer_before']} before, {'refused' if r['answer_after'] is None else r['answer_after']} after\n")
+    if r["answer_after"] is not None:
+        print(f"   Research answer: {r['answer_before']} before, {r['answer_after']} after")
+    print()
 sys.exit(0 if all(r["passed"] for r in results) else 1)

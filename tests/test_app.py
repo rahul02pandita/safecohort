@@ -31,11 +31,27 @@ def test_answer_query_and_bad_inputs(tmp_path, monkeypatch):
     assert "Refused" in press(app, "Count patients").error[0].value
     text = " ".join(m.value for m in press(app, "Run the bad inputs").markdown)
     assert text.count(": handled") == 5
+    last_demo = text.split("Query built to single out one patient")[-1]
+    assert "HbA1c above 8%" in last_demo
+    assert "Response: Refused: fewer than 10 patients match." in last_demo
+    assert "Research answer:" not in last_demo
 
 
 def test_small_dataset_is_refused(tmp_path, monkeypatch):
     app = open_app(tmp_path, monkeypatch, 5)
     assert app.metric[0].value == "Refused"
+    assert app.warning[0].value == "Refused: fewer than 10 patients match."
+    assert not app.get("plotly_chart")
+    files = app.dataframe[0].value.set_index("File")
+    assert files.loc["patients"].tolist() == ["Refused"] * 4
+    assert set(app.dataframe[2].value["Rows"]) == {"Refused"}
+
+
+def test_ten_patients_are_visible_in_answer_and_cleaning_table(tmp_path, monkeypatch):
+    app = open_app(tmp_path, monkeypatch, 10)
+    assert app.metric[0].value == "10 patients"
+    files = app.dataframe[0].value.set_index("File")
+    assert files.loc["patients", "Kept"] == 10
 
 
 def test_no_dataset_yet(tmp_path, monkeypatch):

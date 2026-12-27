@@ -109,12 +109,28 @@ class ClinicalData:
             FROM (SELECT code FROM lab WHERE value IS NOT NULL GROUP BY code
                   HAVING COUNT(DISTINCT patient_id) >= ?) common ORDER BY name""", (MINIMUM,))
 
-    # The cleaning report counts file rows, not patients.
+    def _small_dataset(self):
+        # Use the surviving patients, not the number of input lines (which can include copies).
+        return self._rows("SELECT COUNT(*) FROM patient")[0][0] < MINIMUM
+
     def file_report(self):
-        return self._rows("SELECT file, rows_in, rows_kept, rows_rejected, rows_removed FROM report_files")
+        rows = self._rows("SELECT file, rows_in, rows_kept, rows_rejected, rows_removed FROM report_files")
+        if not self._small_dataset():
+            return rows
+        # Hide related totals together: input minus rejected and removed would reveal kept.
+        # A small file with one event per patient can repeat the same count.
+        return [(file, None, None, None, None) if file == "patients" or kept < MINIMUM
+                else (file, total, kept, rejected, removed)
+                for file, total, kept, rejected, removed in rows]
 
     def reason_report(self):
-        return self._rows("SELECT file, action, reason, rows, explanation FROM report_reasons ORDER BY action, rows DESC")
+        # A patient correction can count individuals. Event errors normally count rows.
+        return self._rows("""SELECT file, action, reason,
+                CASE WHEN (file = 'patients' OR ?) AND rows < ? THEN NULL ELSE rows END AS visible_rows,
+                explanation FROM report_reasons ORDER BY action, visible_rows DESC""",
+                          (self._small_dataset(), MINIMUM))
 
     def normalized_report(self):
-        return self._rows("SELECT file, change, rows FROM report_normalized WHERE rows > 0")
+        return self._rows("""SELECT file, change,
+                CASE WHEN (file = 'patients' OR ?) AND rows < ? THEN NULL ELSE rows END
+                FROM report_normalized WHERE rows > 0""", (self._small_dataset(), MINIMUM))

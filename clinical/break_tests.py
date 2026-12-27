@@ -5,7 +5,7 @@ from pathlib import Path
 from .pipeline import run
 from .query import ClinicalData
 from .rules import REASONS
-from .sample import BAD_INPUTS, healthy_folder, write_folder
+from .sample import BAD_INPUTS, hba1c, healthy_folder, write_folder
 
 
 def run_bad_inputs():
@@ -21,6 +21,10 @@ def run_bad_inputs():
             write_folder(temp / name / "in", tables)
             log = run(temp / name / "in", temp / name, temp / "id.key", say=lambda _: None)
             return log, ClinicalData(temp / name / "clinical.db")
+
+        def single_high_result(tables):
+            # Replace a result rather than adding another test for the same person.
+            tables["observations"][0] = hba1c(1, value="8.2")
 
         _, healthy = build("healthy")
         before = healthy.research_question()
@@ -39,10 +43,16 @@ def run_bad_inputs():
                 "passed": len(hit) == 1 and len(seen) == 1 and after.count == expected,
             })
 
-        one = healthy.count_patients(diagnosis="44054006", drug="metformin", lab="4548-4", compare=">", value=6.6)
+        _, sample = build("single", single_high_result)
+        filters = dict(diagnosis="44054006", drug="metformin", lab="4548-4", value=8.0)
+        # Each invented patient has one result. Verify the split using only allowed counts.
+        total = sample.research_question()
+        lower = sample.count_patients(**filters, compare="<=")
+        higher = sample.count_patients(**filters, compare=">")
         results.append({
             "test": "Query built to single out one patient",
-            "input": "Ask for diabetes + metformin + a very exact HbA1c limit, so almost nobody matches",
-            "response": one.message, "answer_before": before.count, "answer_after": None, "passed": one.refused,
+            "input": "Count patients with diabetes, metformin and HbA1c above 8%.",
+            "response": higher.message, "answer_before": None, "answer_after": None,
+            "passed": total.count == 12 and lower.count == 11 and higher.refused,
         })
     return results

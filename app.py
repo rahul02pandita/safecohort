@@ -45,7 +45,15 @@ def steps(version):
     ]
 
 
-version = DATABASE.stat().st_mtime
+def show_report(frame):
+    # Only convert columns containing suppressed counts. Other numbers stay sortable.
+    for column in frame.columns:
+        if frame[column].isna().any():
+            frame[column] = frame[column].astype("Int64").astype("string").fillna("Refused")
+    st.dataframe(frame, hide_index=True, width="stretch")
+
+
+version = (str(DATABASE.resolve()), DATABASE.stat().st_mtime_ns)
 answer_tab, ask_tab, cleaning_tab, break_tab = st.tabs(["Answer", "Ask", "Data cleaning", "Break it"])
 
 with answer_tab:
@@ -105,14 +113,14 @@ with ask_tab:
 with cleaning_tab:
     st.subheader("Every row is accounted for")
     files = pd.DataFrame(load("file_report", version), columns=["File", "Rows in", "Kept", "Rejected", "Removed"])
-    st.dataframe(files, hide_index=True, width="stretch")
+    show_report(files)
     st.subheader("What we changed, and why")
     reasons = pd.DataFrame(load("reason_report", version), columns=["File", "Action", "Rule", "Rows", "Reason"])
-    st.dataframe(reasons[["Rows", "Action", "File", "Reason"]], hide_index=True, width="stretch")
+    show_report(reasons[["Rows", "Action", "File", "Reason"]])
     st.caption("Rejected and removed rows are left out. Corrected and flagged rows are kept.")
     st.subheader("Put into one standard form")
     standard = pd.DataFrame(load("normalized_report", version), columns=["File", "Change", "Rows"])
-    st.dataframe(standard[["Rows", "File", "Change"]], hide_index=True, width="stretch")
+    show_report(standard[["Rows", "File", "Change"]])
 
 with break_tab:
     st.write("Five bad inputs, tested live on 12 invented patients. This is sample data, not the hackathon files.")

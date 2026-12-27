@@ -12,6 +12,10 @@ from clinical.query import ClinicalData
 HERE = Path(__file__).resolve().parent
 
 
+def display_count(count):
+    return "Refused" if count is None else f"{count:,}"
+
+
 def main():
     parser = argparse.ArgumentParser(description="Turn raw patient CSV files into one clean, private dataset.")
     parser.add_argument("--data", required=True, help="folder with patients, conditions, medications and observations .csv")
@@ -28,13 +32,14 @@ def main():
     data = ClinicalData(Path(args.out) / "clinical.db")
     print(f"\n{'FILE':<14}{'ROWS IN':>11}{'KEPT':>11}{'REJECTED':>10}{'REMOVED':>9}")
     for file, *counts in data.file_report():
-        print(f"{file:<14}{counts[0]:>11,}{counts[1]:>11,}{counts[2]:>10,}{counts[3]:>9,}")
+        total, kept, rejected, removed = map(display_count, counts)
+        print(f"{file:<14}{total:>11}{kept:>11}{rejected:>10}{removed:>9}")
     print("\nROWS REJECTED, REMOVED, CORRECTED OR FLAGGED")
     for file, action, _, rows, explanation in data.reason_report():
-        print(f"{rows:>9,}  {action:<10}{file:<14}{explanation}")
+        print(f"{display_count(rows):>9}  {action:<10}{file:<14}{explanation}")
     print("\nROWS PUT INTO ONE STANDARD FORM")
     for file, change, rows in data.normalized_report():
-        print(f"{rows:>9,}  {file:<14}{change}")
+        print(f"{display_count(rows):>9}  {file:<14}{change}")
     print("\nRESEARCH QUESTION: patients aged 18+ at first metformin, with type 2 diabetes,")
     print(f"and an HbA1c above 5.7% on a later day.\nANSWER: {data.research_question().message}")
     print(f"\nFinished in {time.perf_counter() - started:.0f} seconds. Dataset: {data.path}")

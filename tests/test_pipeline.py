@@ -1,10 +1,12 @@
 """All data here is invented (see clinical/sample.py)."""
 import sqlite3
+import sys
 from contextlib import closing
 
 import pytest
 
 import check_answer
+import run_pipeline
 from clinical import privacy
 from clinical.break_tests import run_bad_inputs
 from clinical.drugs import generic_name
@@ -274,6 +276,61 @@ def test_counts_under_ten_are_refused_including_zero(build):
     assert few.refused and none.refused and few == none      # 5 and 0 look identical
 
 
+@pytest.mark.parametrize("matches", range(11))
+def test_checker_and_api_agree_at_privacy_boundary(build, tmp_path, matches):
+    t = healthy_folder(12)
+    for row in t["observations"][matches:]:
+        row[5] = "5.7"
+    _, data = build(t)
+    expected = None if matches < 10 else 10
+    assert check_answer.answer(tmp_path / "run" / "in") == expected
+    result = data.research_question()
+    assert result.count == expected
+    if matches < 10:
+        assert result.message == "Refused: fewer than 10 patients match."
+
+
+@pytest.mark.parametrize("size", [5, 9, 10])
+def test_cleaning_report_protects_small_totals_after_deduplication(build, size):
+    t = healthy_folder(size)
+    t["patients"].extend(t["patients"][0].copy() for _ in range(5))
+    _, data = build(t)
+    patients = next(row for row in data.file_report() if row[0] == "patients")
+    if size < 10:
+        assert patients[1:] == (None, None, None, None)
+        assert all(row[3] is None for row in data.reason_report())
+        assert all(row[2] is None for row in data.normalized_report())
+    else:
+        assert patients[1:] == (15, 10, 0, 5)
+
+
+def test_patient_corrections_are_protected_but_lab_errors_are_row_counts(build):
+    t = healthy_folder()
+    t["patients"][0][1] = "invalid"
+    t["observations"].append(hba1c(1, unit="kg"))
+    _, data = build(t)
+    counts = {reason: count for _, _, reason, count, _ in data.reason_report()}
+    assert counts["bad_birth_date"] is None
+    assert counts["unknown_unit"] == 1
+
+
+def test_both_terminal_commands_refuse_a_small_dataset(tmp_path, monkeypatch, capsys):
+    folder = write_folder(tmp_path / "in", healthy_folder(5))
+    args = ["--data", str(folder)]
+    monkeypatch.setattr(sys, "argv", ["check_answer.py", *args])
+    check_answer.main()
+    refusal = "Refused: fewer than 10 patients match."
+    assert capsys.readouterr().out.strip() == refusal
+    monkeypatch.setattr(sys, "argv", ["run_pipeline.py", *args, "--out", str(tmp_path),
+                                     "--key-file", str(tmp_path / "test.key")])
+    run_pipeline.main()
+    output = capsys.readouterr().out
+    assert "ANSWER: " + refusal in output
+    for name in ("patients", "conditions", "medications", "observations"):
+        line = next(line for line in output.splitlines() if line.startswith(name))
+        assert line.split() == [name] + ["Refused"] * 4
+
+
 def test_rare_items_are_not_listed(build):
     t = healthy_folder(12)
     t["conditions"].append(diagnosis(1, code="999", name="Rare condition"))
@@ -311,6 +368,41 @@ def test_missing_file_and_missing_column_give_clear_errors(build, tmp_path):
 def test_all_bad_input_demos_pass():
     results = run_bad_inputs()
     assert len(results) == 5 and all(r["passed"] for r in results), results
+
+
+def test_single_patient_demo_really_matches_one(monkeypatch):
+    # Observe the actual count only in this test, before the API hides it.
+    counts = []
+    protect = ClinicalData._protect
+
+    def record_count(count):
+        counts.append(count)
+        return protect(count)
+
+    monkeypatch.setattr(ClinicalData, "_protect", staticmethod(record_count))
+    demo = run_bad_inputs()[-1]
+    assert counts[-3:] == [12, 11, 1]
+    assert demo["passed"]
+    assert demo["answer_before"] is None and demo["answer_after"] is None
+    assert demo["response"] == "Refused: fewer than 10 patients match."
+
+
+@pytest.mark.parametrize("high_results", [0, 2])
+def test_single_patient_demo_fails_for_other_refused_counts(monkeypatch, high_results):
+    from clinical import break_tests
+
+    def sample():
+        tables = healthy_folder()
+        if high_results == 2:
+            tables["observations"][1] = hba1c(2, value="8.3")
+        return tables
+
+    monkeypatch.setattr(break_tests, "healthy_folder", sample)
+    if high_results == 0:
+        monkeypatch.setattr(break_tests, "hba1c", lambda n, value: hba1c(n, value="8.0"))
+    demo = run_bad_inputs()[-1]
+    assert not demo["passed"]
+    assert demo["response"] == "Refused: fewer than 10 patients match."
 
 
 # ---- damaged files must stop the run with a clear message, never lose rows ----
