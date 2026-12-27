@@ -37,6 +37,13 @@ def test_answer_query_and_bad_inputs(tmp_path, monkeypatch):
     assert "Research answer:" not in last_demo
 
 
+def test_clearing_lab_also_clears_its_comparison(tmp_path, monkeypatch):
+    app = open_app(tmp_path, monkeypatch, 12)
+    next(s for s in app.selectbox if s.label == "Result is").select("<").run()
+    next(s for s in app.selectbox if s.label == "Lab test").select("Any").run()
+    assert press(app, "Count patients").success[0].value == "12 patients match."
+
+
 def test_small_dataset_is_refused(tmp_path, monkeypatch):
     app = open_app(tmp_path, monkeypatch, 5)
     assert app.metric[0].value == "Refused"

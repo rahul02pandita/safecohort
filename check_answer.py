@@ -17,6 +17,23 @@ def rows(folder, name):
         yield from csv.DictReader(f)
 
 
+def high_hba1c(row):
+    """Check one raw result using the project's units and percentage limits."""
+    unit = (row.get("UNITS") or "").strip()
+    try:
+        value = float(row["VALUE"])
+    except (TypeError, ValueError):
+        return False
+
+    if unit == "mmol/mol":
+        # IFCC to NGSP. Compare the full percentage before any display rounding.
+        value = 0.09148 * value + 2.152
+    elif unit != "%":
+        return False
+
+    return 5.7 < value <= 20.0
+
+
 def answer(folder):
     csv.field_size_limit(10_000_000)
     birth = {r["Id"]: r["BIRTHDATE"] for r in rows(folder, "patients")}
@@ -29,9 +46,11 @@ def answer(folder):
     # Adult if the 18th birthday is on or before the first metformin day. Text dates compare correctly.
     adults = {p for p, day in first.items() if f"{int(birth[p][:4]) + 18}{birth[p][4:]}" <= day}
     group = adults & diabetes
-    matches = {r["PATIENT"] for r in rows(folder, "observations")
-                if r["CODE"] == "4548-4" and r["PATIENT"] in group
-                and r["DATE"][:10] > first[r["PATIENT"]] and float(r["VALUE"]) > 5.7}
+    matches = {
+        r["PATIENT"] for r in rows(folder, "observations")
+        if r["CODE"] == "4548-4" and r["PATIENT"] in group
+        and r["DATE"][:10] > first[r["PATIENT"]] and high_hba1c(r)
+    }
     return len(matches) if len(matches) >= MINIMUM else None
 
 

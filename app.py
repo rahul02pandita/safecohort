@@ -101,7 +101,9 @@ with ask_tab:
             result = data.count_patients(
                 diagnosis=None if diagnosis == ANY else diagnosis,
                 drug=None if drug == ANY else drug,
-                lab=None if lab == ANY else lab, compare=compare, value=None if lab == ANY else value,
+                lab=None if lab == ANY else lab,
+                compare=">" if lab == ANY else compare,
+                value=None if lab == ANY else value,
                 lab_after_drug_start=later and ANY not in (lab, drug),
                 min_age_at_drug_start=18 if adults and drug != ANY else None,
                 sex=None if sex == ANY else sex)

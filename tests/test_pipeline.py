@@ -64,6 +64,68 @@ def test_only_patients_who_meet_every_condition_are_counted(build, tmp_path):
     assert check_answer.answer(tmp_path / "run" / "in") == 15
 
 
+@pytest.mark.parametrize("value, unit, expected", [
+    ("6.5", "%", 12),
+    ("5.7", "%", 11),
+    ("48", "mmol/mol", 12),       # 6.54%
+    ("30", "mmol/mol", 11),       # 4.90%, despite the raw number being above 5.7
+    ("48", " mmol/mol ", 12),
+    ("6.5", "kg", 11),
+    ("6.5", "", 11),
+    ("48", "%", 11),             # outside the project's allowed percentage range
+    ("high", "mmol/mol", 11),
+    ("", "%", 11),
+    ("inf", "%", 11),
+])
+def test_checker_and_pipeline_validate_hba1c_units(build, tmp_path, value, unit, expected):
+    t = healthy_folder(12)
+    t["observations"][0] = hba1c(1, value=value, unit=unit)
+    _, data = build(t)
+    assert check_answer.answer(tmp_path / "run" / "in") == expected
+    assert data.research_question().count == expected
+
+
+@pytest.mark.parametrize("value, unit, percent, expected", [
+    ("38.78", "mmol/mol", 5.6995944, 11),
+    ("5.7", "%", 5.7, 11),
+    ("38.8", "mmol/mol", 5.701424, 12),
+])
+def test_hba1c_uses_unrounded_result(build, tmp_path, value, unit, percent, expected):
+    # All three display as 5.70%, but only the last exceeds the threshold.
+    t = healthy_folder(12)
+    t["observations"][0] = hba1c(1, value=value, unit=unit)
+    _, data = build(t)
+    stored = fetch(data, "SELECT MIN(value) FROM lab WHERE code = '4548-4'")[0][0]
+    assert stored == pytest.approx(percent, abs=1e-12)
+    assert data.research_question().count == expected
+    assert check_answer.answer(tmp_path / "run" / "in") == expected
+
+
+def test_conversion_cannot_round_an_invalid_result_into_range(build, tmp_path):
+    t = healthy_folder(12)
+    t["observations"][0] = hba1c(1, value="195.11", unit="mmol/mol")  # just above 20%
+    log, data = build(t)
+    assert reasons(log)[("observations", "implausible_value")] == 1
+    assert data.research_question().count == 11
+    assert check_answer.answer(tmp_path / "run" / "in") == 11
+
+
+def test_invalid_unit_cannot_lift_a_refusal(build, tmp_path):
+    t = healthy_folder(10)
+    t["observations"][0] = hba1c(1, unit="kg")
+    _, data = build(t)
+    assert check_answer.answer(tmp_path / "run" / "in") is None
+    assert data.research_question().refused
+
+
+def test_checker_counts_each_patient_once_across_units(build, tmp_path):
+    t = healthy_folder(10)
+    t["observations"].append(hba1c(1, value="48", unit="mmol/mol"))
+    _, data = build(t)
+    assert check_answer.answer(tmp_path / "run" / "in") == 10
+    assert data.research_question().count == 10
+
+
 def test_first_metformin_date_is_the_earliest_row(build):
     t = healthy_folder(12)
     t["medications"].append(prescription(1, start="2017-01-01T09:00:00Z"))   # a later refill changes nothing
@@ -346,6 +408,53 @@ def test_unclear_questions_are_rejected(build, question):
     _, data = build(healthy_folder())
     with pytest.raises(QueryError):
         data.count_patients(**question)
+
+
+@pytest.mark.parametrize("filters, message", [
+    ({"value": bad}, "Lab value")
+    for bad in [float("nan"), float("inf"), -float("inf"), "NaN", "1e999", "abc", "", True, [], 10**400]
+] + [
+    ({"min_age_at_drug_start": bad}, "Minimum age")
+    for bad in [-1, 18.9, "18.9", 91, True, float("inf"), float("nan"), "", [], 10**400]
+] + [
+    ({"diagnosis": "  "}, "Diagnosis"),
+    ({"diagnosis": False}, "Diagnosis"),
+    ({"drug": "  "}, "Drug"),
+    ({"drug": 123}, "Drug"),
+    ({"lab": "  "}, "Lab code"),
+    ({"lab": {}}, "Lab code"),
+    ({"compare": "="}, "Comparison"),
+    ({"compare": []}, "Comparison"),
+    ({"sex": "invalid"}, "Sex"),
+    ({"sex": []}, "Sex"),
+    ({"lab_after_drug_start": "false"}, "Lab timing"),
+    ({"lab_after_drug_start": 1}, "Lab timing"),
+    ({"lab": None, "value": None, "compare": "<"}, "Choose a lab"),
+])
+def test_invalid_filters_stop_before_sql(tmp_path, monkeypatch, filters, message):
+    path = tmp_path / "empty.db"
+    path.touch()
+    data = ClinicalData(path)
+    monkeypatch.setattr(data, "_rows", lambda *args: pytest.fail("Invalid query reached SQL"))
+    question = dict(diagnosis="44054006", drug="metformin", lab="4548-4", value=5.7)
+    question.update(filters)
+    with pytest.raises(QueryError, match=message):
+        data.count_patients(**question)
+
+
+def test_valid_filters_keep_their_meaning(build):
+    _, data = build(healthy_folder(20))
+    assert data.count_patients(diagnosis=44054006, drug=" Metformin ", lab=" 4548-4 ",
+                               value="5.7", min_age_at_drug_start="18", lab_after_drug_start=True).count == 20
+    assert data.count_patients(drug="metformin", min_age_at_drug_start=0, sex="F").count == 10
+    assert data.count_patients(drug="metformin", min_age_at_drug_start=18.0, sex="M").count == 10
+    assert data.count_patients(drug="metformin", min_age_at_drug_start=90).refused
+    assert data.count_patients(drug="metformin", sex="unknown").refused
+    assert data.count_patients(lab="4548-4", value=-1).count == 20
+    for operator in [">=", "<="]:
+        assert data.count_patients(lab="4548-4", compare=operator, value=6.5).count == 20
+    for operator in [">", "<"]:
+        assert data.count_patients(lab="4548-4", compare=operator, value=6.5).refused
 
 
 def test_sql_in_a_filter_is_treated_as_plain_text(build):

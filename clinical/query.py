@@ -1,8 +1,11 @@
 """The query API. It answers with a count of patients, or refuses. It never returns records."""
+import math
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+
+from .rules import MAX_AGE
 
 MINIMUM = 10
 COMPARE = {">": ">", ">=": ">=", "<": "<", "<=": "<="}
@@ -13,6 +16,45 @@ HBA1C = "4548-4"
 
 class QueryError(ValueError):
     """The question itself is not valid."""
+
+
+def _filter_text(value, label, *, code=False):
+    if value is None:
+        return None
+    if code and type(value) is int:
+        value = str(value)
+    if not isinstance(value, str) or not value.strip():
+        raise QueryError(f"{label} must be non-empty text.")
+    return value.strip()
+
+
+def _lab_value(value):
+    message = "Lab value must be a finite number."
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise QueryError(message)
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        raise QueryError(message) from None
+    if not math.isfinite(number):
+        raise QueryError(message)
+    return number
+
+
+def _minimum_age(age):
+    # Ages above MAX_AGE are grouped, so finer cutoffs cannot be answered.
+    message = f"Minimum age must be a whole number from 0 to {MAX_AGE}."
+    if isinstance(age, bool) or not isinstance(age, (str, int, float)):
+        raise QueryError(message)
+    if isinstance(age, float) and not age.is_integer():
+        raise QueryError(message)
+    try:
+        years = int(age)
+    except (ValueError, OverflowError):
+        raise QueryError(message) from None
+    if not 0 <= years <= MAX_AGE:
+        raise QueryError(message)
+    return years
 
 
 @dataclass(frozen=True)
@@ -43,14 +85,25 @@ class ClinicalData:
         diagnosis: SNOMED code          drug: generic ingredient, e.g. "metformin"
         lab: LOINC code, used with compare and value (in the standard unit)
         """
+        diagnosis = _filter_text(diagnosis, "Diagnosis", code=True)
+        drug = _filter_text(drug, "Drug")
+        lab = _filter_text(lab, "Lab code", code=True)
+        if not isinstance(lab_after_drug_start, bool):
+            raise QueryError("Lab timing must be True or False.")
+        if not isinstance(compare, str) or compare not in COMPARE:
+            raise QueryError("Comparison must be >, >=, < or <=.")
+        if sex is not None and (not isinstance(sex, str) or sex not in ("F", "M", "unknown")):
+            raise QueryError("Sex must be F, M or unknown.")
         if diagnosis is None and drug is None and lab is None:
             raise QueryError("Choose a diagnosis, a drug or a lab test.")
         if drug is None and (lab_after_drug_start or min_age_at_drug_start is not None):
             raise QueryError("Choose a drug before using its start date.")
-        if lab is None and (value is not None or lab_after_drug_start):
-            raise QueryError("Choose a lab test before giving a value.")
-        if lab is not None and (compare not in COMPARE or value is None):
-            raise QueryError("A lab filter needs >, >=, < or <= and a number.")
+        if lab is None and (value is not None or lab_after_drug_start or compare != ">"):
+            raise QueryError("Choose a lab test before using a lab filter.")
+        if lab is not None:
+            value = _lab_value(value)
+        if min_age_at_drug_start is not None:
+            min_age_at_drug_start = _minimum_age(min_age_at_drug_start)
 
         joins, where, values = [], [], []
         if drug is not None:
@@ -60,18 +113,18 @@ class ClinicalData:
                 FROM medication m JOIN drug_ingredient i ON i.drug = m.drug
                 WHERE i.ingredient = ?
                 GROUP BY m.patient_id) first_drug ON first_drug.patient_id = p.patient_id""")
-            values.append(drug.strip().lower())
+            values.append(drug.lower())
         if min_age_at_drug_start is not None:
             where.append("first_drug.age >= ?")
-            values.append(int(min_age_at_drug_start))
+            values.append(min_age_at_drug_start)
         if diagnosis is not None:
             where.append("EXISTS (SELECT 1 FROM condition c WHERE c.patient_id = p.patient_id AND c.code = ?)")
-            values.append(str(diagnosis).strip())
+            values.append(diagnosis)
         if lab is not None:
             later = "AND l.date > first_drug.first_date" if lab_after_drug_start else ""
             where.append(f"""EXISTS (SELECT 1 FROM lab l WHERE l.patient_id = p.patient_id AND l.code = ?
                 AND l.value {COMPARE[compare]} ? {later})""")
-            values += [str(lab).strip(), float(value)]
+            values += [lab, value]
         if sex is not None:
             where.append("p.sex = ?")
             values.append(sex)

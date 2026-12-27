@@ -157,7 +157,9 @@ def standard_units(frame, standards, log):
         rows = (code == test) & (unit == found) & (target != found)
         if not rows.any():
             continue
-        value[rows] = (value[rows] * multiply + add).round(2)
+        converted = value[rows] * multiply + add
+        # HbA1c thresholds and range checks need the full converted percentage.
+        value[rows] = converted if test == rules.HBA1C else converted.round(2)
         unit = unit.mask(rows, target)
         if (multiply, add) == (1.0, 0.0):
             log.add_normalized(file, f"Unit {found} renamed for test {test}", rows.sum())
