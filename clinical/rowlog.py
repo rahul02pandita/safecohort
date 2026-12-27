@@ -20,18 +20,13 @@ class RowLog:
             self._parts.append(pd.DataFrame(
                 {"file": file, "row_number": index + 1, "action": REASONS[reason][0], "reason": reason}))
 
-    def add_without_row_number(self, file, reason, count):
-        if count:
-            self._parts.append(pd.DataFrame(
-                {"file": file, "row_number": [None] * count, "action": REASONS[reason][0], "reason": reason}))
-
     def add_normalized(self, file, change, rows):
         self.normalized.append((file, change, int(rows)))
 
     def rows(self):
         if not self._parts:
             return pd.DataFrame(columns=["file", "row_number", "action", "reason"])
-        return pd.concat([p.astype({"row_number": "Int64"}) for p in self._parts], ignore_index=True)
+        return pd.concat(self._parts, ignore_index=True)
 
     def summary(self):
         """One line per file and reason."""

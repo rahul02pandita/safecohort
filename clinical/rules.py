@@ -22,7 +22,7 @@ IDENTIFIER_COLUMNS = ["Id", "SSN", "DRIVERS", "PASSPORT", "FIRST", "LAST", "MAID
 # What happened to a row, and why. Shown in the report.
 REASONS = {
     # rejected: the row cannot be trusted, so it is left out
-    "malformed_row": ("rejected", "The row has too many columns"),
+    "malformed_row": ("rejected", "The row has too many or too few columns"),
     "missing_patient_id": ("rejected", "The patient ID is blank"),
     "duplicate_patient_id": ("rejected", "The patient ID was already used by an earlier, different row"),
     "unknown_patient": ("rejected", "The patient is not in patients.csv"),

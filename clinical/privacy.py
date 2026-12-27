@@ -21,10 +21,11 @@ def load_or_create_key(path):
     so it stays in a private folder that git ignores."""
     path = Path(path)
     if path.is_file():
-        key = bytes.fromhex(path.read_text(encoding="ascii").strip())
-        if len(key) < 32:
-            raise ValueError(f"The key in {path} is too short")
-        return key
+        text = path.read_text(encoding="ascii", errors="replace").strip()
+        if not re.fullmatch(r"[0-9a-fA-F]{64,}", text) or len(text) % 2:
+            raise PrivacyError(f"The key file {path} is damaged. Restore it from a copy, "
+                               "or delete it to start again with new made-up IDs.")
+        return bytes.fromhex(text)
     path.parent.mkdir(parents=True, exist_ok=True)
     key = secrets.token_bytes(32)
     path.write_text(key.hex(), encoding="ascii")

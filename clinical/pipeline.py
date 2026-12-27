@@ -46,6 +46,8 @@ def run(data_folder, output_folder, key_file, today=None, shift=True, say=print)
 
     say("Cleaning")
     patients = normalize.clean_patients(raw.pop("patients"), log)
+    if patients.empty:
+        raise ingest.InputError("patients.csv has no usable patients.")
     conditions = normalize.clean_conditions(raw.pop("conditions"), patients, today, log)
     medications = normalize.clean_medications(raw.pop("medications"), patients, today, log)
     labs = normalize.clean_observations(raw.pop("observations"), patients, today, log)

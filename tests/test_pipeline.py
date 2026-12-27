@@ -119,11 +119,15 @@ def test_logged_row_number_points_at_the_bad_row(build):
     assert log.rows()["row_number"].tolist() == [5]
 
 
-def test_row_with_too_many_columns_is_logged(build, tmp_path):
+@pytest.mark.parametrize("position", [0, 7, 12])     # first, middle and last row
+@pytest.mark.parametrize("damage", ["too many", "too few"])
+def test_row_with_wrong_number_of_columns_is_logged(build, position, damage):
     t = healthy_folder(12)
-    t["conditions"].append(diagnosis(1) + ["extra"])
+    row = diagnosis(1, code="123")
+    t["conditions"].insert(position, row + ["extra"] if damage == "too many" else row[:-1])
     log, data = build(t)
     assert reasons(log) == {("conditions", "malformed_row"): 1}
+    assert log.rows()["row_number"].tolist() == [position + 1]
     assert data.research_question().count == 12
 
 
@@ -249,3 +253,50 @@ def test_missing_file_and_missing_column_give_clear_errors(build, tmp_path):
 def test_all_bad_input_demos_pass():
     results = run_bad_inputs()
     assert len(results) == 5 and all(r["passed"] for r in results), results
+
+
+# ---- damaged files must stop the run with a clear message, never lose rows ----
+
+def change_file(name, change):
+    return lambda folder: (folder / name).write_bytes(change((folder / name).read_bytes()))
+
+
+def stray_quote(row_number):
+    def change(content):
+        lines = content.split(b"\r\n")
+        lines[row_number] = lines[row_number].replace(b",Hemoglobin", b',"Hemoglobin')
+        return b"\r\n".join(lines)
+    return change
+
+
+@pytest.mark.parametrize("damage, message", [
+    (change_file("observations.csv", stray_quote(1)), "stray quote"),
+    (change_file("observations.csv", stray_quote(5)), "stray quote"),
+    (change_file("observations.csv", stray_quote(12)), "stray quote"),
+    (change_file("conditions.csv", lambda c: b""), "conditions.csv is empty"),
+    (change_file("patients.csv", lambda c: c.replace(b"Samplefirst1,", b"Jos\xe9,")), "UTF-8"),
+    (change_file("patients.csv", lambda c: c.splitlines()[0] + b"\r\n"), "no usable patients"),
+])
+def test_damaged_file_stops_the_run(tmp_path, damage, message):
+    folder = write_folder(tmp_path / "in", healthy_folder(12))
+    damage(folder)
+    with pytest.raises(InputError, match=message):
+        run(folder, tmp_path / "out", tmp_path / "id.key", say=lambda _: None)
+    assert not (tmp_path / "out" / "clinical.db").exists()
+
+
+def test_quotes_and_blank_lines_that_are_fine_still_work(build, tmp_path):
+    t = healthy_folder(12)
+    t["conditions"].append(diagnosis(1, code="123", name='Pain, "sharp"'))
+    folder = write_folder(tmp_path / "in", t)
+    change_file("conditions.csv", lambda c: c.replace(b"\r\n", b"\r\n\r\n"))(folder)
+    log = run(folder, tmp_path / "out", tmp_path / "id.key", say=lambda _: None)
+    assert reasons(log) == {} and log.rows_in["conditions"] == 13
+
+
+def test_damaged_key_file_stops_the_run(tmp_path):
+    folder = write_folder(tmp_path / "in", healthy_folder(12))
+    (tmp_path / "id.key").write_text("hello")
+    with pytest.raises(privacy.PrivacyError, match="key file"):
+        run(folder, tmp_path / "out", tmp_path / "id.key", say=lambda _: None)
+    assert (tmp_path / "id.key").read_text() == "hello"      # never overwritten
