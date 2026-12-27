@@ -3,9 +3,11 @@ import tempfile
 from pathlib import Path
 
 from .pipeline import run
-from .query import ClinicalData
+from .query import MINIMUM, ClinicalData
 from .rules import REASONS
 from .sample import BAD_INPUTS, hba1c, healthy_folder, write_folder
+
+PATIENTS = MINIMUM + 2  # just enough people for the research question to be answered
 
 
 def run_bad_inputs():
@@ -15,7 +17,7 @@ def run_bad_inputs():
         temp = Path(temp)
 
         def build(name, change=None):
-            tables = healthy_folder()
+            tables = healthy_folder(PATIENTS)
             if change:
                 change(tables)
             write_folder(temp / name / "in", tables)
@@ -53,6 +55,6 @@ def run_bad_inputs():
             "test": "Query built to single out one patient",
             "input": "Count patients with diabetes, metformin and HbA1c above 8%.",
             "response": higher.message, "answer_before": None, "answer_after": None,
-            "passed": total.count == 12 and lower.count == 11 and higher.refused,
+            "passed": total.count == PATIENTS and lower.count == PATIENTS - 1 and higher.refused,
         })
     return results

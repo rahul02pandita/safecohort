@@ -55,10 +55,11 @@ def write_folder(folder, tables):
 
 
 def _wrong_unit(t):
-    t["patients"].append(patient(13))
-    t["conditions"].append(diagnosis(13))
-    t["medications"].append(prescription(13))
-    t["observations"].append(hba1c(13, value="48", unit="mmol/mol"))
+    new = len(t["patients"]) + 1
+    t["patients"].append(patient(new))
+    t["conditions"].append(diagnosis(new))
+    t["medications"].append(prescription(new))
+    t["observations"].append(hba1c(new, value="48", unit="mmol/mol"))
 
 
 def _wrong_label(t):
@@ -75,7 +76,7 @@ def _unknown_patient(t):
 
 # (title, what we did, change to the folder, reason we expect in the log)
 BAD_INPUTS = [
-    ("Lab result in the wrong unit", "New patient 13 has an HbA1c of 48 mmol/mol instead of a percentage",
+    ("Lab result in the wrong unit", "A new patient has an HbA1c of 48 mmol/mol instead of a percentage",
      _wrong_unit, "unit_converted"),
     ("Lab result with the wrong label", "An HbA1c of 48 is labelled %, which no living person can have",
      _wrong_label, "implausible_value"),

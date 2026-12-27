@@ -171,7 +171,7 @@ def test_every_kind_of_bad_row_is_logged_and_nothing_is_lost(build):
         ("observations", "missing_value"): 1, ("observations", "not_a_number"): 2, ("observations", "unknown_unit"): 2,
         ("observations", "implausible_value"): 1,
     }
-    for _, rows_in, kept, rejected, removed in data.file_report():
+    for _, rows_in, kept, rejected, removed in log.file_counts().itertuples(index=False):
         assert rows_in == kept + rejected + removed
     assert data.research_question().count == 12
 
@@ -307,17 +307,33 @@ def test_original_id_in_lab_text_preserves_previous_database(build, tmp_path, so
     assert previous.path.read_bytes() == before
 
 
-def test_numeric_id_is_detected_as_a_whole_number(build):
+@pytest.mark.parametrize("first_id, blocked", [(1, False), (860970, False), (900000001, True)])
+def test_only_long_numeric_ids_are_searched_for(build, first_id, blocked):
+    # Short ones match "type 2" and the metformin code 860975, so good data would be refused.
     t = healthy_folder()
     for i, patient_row in enumerate(t["patients"]):
-        patient_row[0] = str(i + 1)
-        t["conditions"][i][2] = t["medications"][i][2] = t["observations"][i][1] = patient_row[0]
-    # Dates and lab code 4548-4 must be safe even with patient ID 4.
+        number = patient_row[0] = str(first_id + i)
+        t["conditions"][i][2:4] = [number, number]
+        t["medications"][i][2], t["medications"][i][4] = number, number
+        t["observations"][i][1:3] = [number, number]
+        t["conditions"][i][-1] = "Diabetes mellitus type 2"
     _, data = build(t)
     assert data.research_question().count == 12
-    t["conditions"][0][-1] = "Patient ID: 4."
-    with pytest.raises(privacy.PrivacyError, match="condition.name"):
+    t["conditions"][0][-1] = f"Patient ID: {t['patients'][0][0]}."
+    if blocked:
+        with pytest.raises(privacy.PrivacyError, match="condition.name"):
+            build(t)
+    else:
         build(t)
+
+
+@pytest.mark.parametrize("placeholder", ["None", "Unknown", "N/A", "0", "X"])
+def test_placeholder_in_an_id_column_does_not_stop_the_run(build, placeholder):
+    t = healthy_folder()
+    t["patients"][0][5] = placeholder
+    t["conditions"][0][-1] = f"Result {placeholder} recorded"
+    _, data = build(t)
+    assert data.research_question().count == 12
 
 
 def test_common_words_and_clinical_terms_are_allowed(build):
@@ -363,7 +379,17 @@ def test_cleaning_report_protects_small_totals_after_deduplication(build, size):
         assert all(row[3] is None for row in data.reason_report())
         assert all(row[2] is None for row in data.normalized_report())
     else:
-        assert patients[1:] == (15, 10, 0, 5)
+        assert patients[1:] == (None, 10, None, None)   # 15 in, 5 removed: hidden with the reason
+
+
+@pytest.mark.parametrize("copies, expected", [
+    (0, (20, 20, 0, 0)), (1, (None, 20, None, None)), (9, (None, 20, None, None)), (10, (30, 20, 0, 10))])
+def test_file_table_never_shows_a_patient_count_hidden_in_the_reasons(build, copies, expected):
+    t = healthy_folder(20)
+    t["patients"].extend(t["patients"][i].copy() for i in range(copies))
+    _, data = build(t)
+    assert data.file_report()[0] == ("patients", *expected)
+    assert [row[3] for row in data.reason_report()] == ([] if copies == 0 else [copies if copies >= 10 else None])
 
 
 def test_patient_corrections_are_protected_but_lab_errors_are_row_counts(build):
@@ -500,8 +526,8 @@ def test_single_patient_demo_really_matches_one(monkeypatch):
 def test_single_patient_demo_fails_for_other_refused_counts(monkeypatch, high_results):
     from clinical import break_tests
 
-    def sample():
-        tables = healthy_folder()
+    def sample(size):
+        tables = healthy_folder(size)
         if high_results == 2:
             tables["observations"][1] = hba1c(2, value="8.3")
         return tables

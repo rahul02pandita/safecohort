@@ -68,6 +68,17 @@ def _words(value):
     return re.findall(r"\d+(?:[./-]\d+)+|[^\W_]+", value.casefold())
 
 
+def _too_ordinary(words):
+    """True for ID values that also appear in normal medical text, so a match proves nothing.
+
+    Patient 2 is not "Type 2 diabetes", visit 860975 is not that drug code, and a passport
+    recorded as "None" is not a passport. Without this, good data would be refused."""
+    text = "".join(words)
+    if text.isdigit():
+        return len(text) < 9            # diagnosis and drug codes are often 6 to 8 digits
+    return len(text) < 4 or (len(words) == 1 and text.isalpha())
+
+
 class IdentifierIndex:
     """Keep ordinary single names separate from values we look for inside sentences."""
     def __init__(self):
@@ -83,7 +94,8 @@ class IdentifierIndex:
         for column in IDENTIFIER_COLUMNS[file]:
             if column in frame:
                 for value in frame[column].unique():
-                    self.add_phrase(value)
+                    if not _too_ordinary(_words(value)):
+                        self.add_phrase(value)
 
         if file != "patients":
             return

@@ -6,8 +6,8 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from clinical.break_tests import run_bad_inputs
-from clinical.query import HBA1C, TYPE_2_DIABETES, ClinicalData, QueryError
+from clinical.break_tests import PATIENTS, run_bad_inputs
+from clinical.query import HBA1C, MINIMUM, TYPE_2_DIABETES, ClinicalData, QueryError
 
 DATABASE = Path(os.environ.get("SAFECOHORT_DB", Path(__file__).parent / "output" / "clinical.db"))
 ANY = "Any"
@@ -110,7 +110,7 @@ with ask_tab:
             (st.error if result.refused else st.success)(result.message)
         except QueryError as error:
             st.warning(str(error))
-    st.caption("Counts under 10, including zero, are always refused with the same message.")
+    st.caption(f"Counts under {MINIMUM}, including zero, are always refused with the same message.")
 
 with cleaning_tab:
     st.subheader("Every row is accounted for")
@@ -125,7 +125,7 @@ with cleaning_tab:
     show_report(standard[["Rows", "File", "Change"]])
 
 with break_tab:
-    st.write("Five bad inputs, tested live on 12 invented patients. This is sample data, not the hackathon files.")
+    st.write(f"Five bad inputs, tested live on {PATIENTS} invented patients. This is sample data, not the hackathon files.")
     if st.button("Run the bad inputs", type="primary"):
         with st.spinner("Running the pipeline on each bad input"):
             st.session_state["bad_inputs"] = run_bad_inputs()

@@ -167,14 +167,20 @@ class ClinicalData:
         return self._rows("SELECT COUNT(*) FROM patient")[0][0] < MINIMUM
 
     def file_report(self):
+        small = self._small_dataset()
         rows = self._rows("SELECT file, rows_in, rows_kept, rows_rejected, rows_removed FROM report_files")
-        if not self._small_dataset():
-            return rows
-        # Hide related totals together: input minus rejected and removed would reveal kept.
+        return [self._protect_file(small, *row) for row in rows]
+
+    @staticmethod
+    def _protect_file(small, file, total, kept, rejected, removed):
+        # Hide related totals together, because the others would give the hidden one away.
         # A small file with one event per patient can repeat the same count.
-        return [(file, None, None, None, None) if file == "patients" or kept < MINIMUM
-                else (file, total, kept, rejected, removed)
-                for file, total, kept, rejected, removed in rows]
+        if small and (file == "patients" or kept < MINIMUM):
+            return file, None, None, None, None
+        # In patients.csv a row is a person, so 1 to 9 rejected or removed rows is a small group.
+        if file == "patients" and any(0 < n < MINIMUM for n in (rejected, removed)):
+            return file, None, kept, None, None
+        return file, total, kept, rejected, removed
 
     def reason_report(self):
         # A patient correction can count individuals. Event errors normally count rows.
