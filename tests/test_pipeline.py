@@ -1,0 +1,251 @@
+"""All data here is invented (see clinical/sample.py)."""
+import sqlite3
+from contextlib import closing
+
+import pytest
+
+import check_answer
+from clinical import privacy
+from clinical.break_tests import run_bad_inputs
+from clinical.drugs import generic_name
+from clinical.ingest import InputError
+from clinical.pipeline import run
+from clinical.query import ClinicalData, QueryError
+from clinical.rules import brand_drugs
+from clinical.sample import (diagnosis, hba1c, healthy_folder, patient, prescription, write_folder)
+
+KEY = "ab" * 32
+
+
+@pytest.fixture
+def build(tmp_path):
+    (tmp_path / "id.key").write_text(KEY)
+
+    def _build(tables, name="run", **options):
+        write_folder(tmp_path / name / "in", tables)
+        log = run(tmp_path / name / "in", tmp_path / name, tmp_path / "id.key", say=lambda _: None, **options)
+        return log, ClinicalData(tmp_path / name / "clinical.db")
+    return _build
+
+
+def fetch(data, sql):
+    with closing(sqlite3.connect(data.path)) as connection:
+        return connection.execute(sql).fetchall()
+
+
+def reasons(log):
+    return {(r.file, r.reason): r.rows for r in log.summary().itertuples()}
+
+
+# ---- the research question ----
+
+def test_only_patients_who_meet_every_condition_are_counted(build, tmp_path):
+    t = healthy_folder(12)
+    extra = {
+        20: dict(birth="2000-06-01", start="2018-05-31T23:59:59Z"),   # one day before turning 18
+        21: dict(birth="2000-06-01", start="2018-06-01T00:00:00Z"),   # 18 today: counts
+        22: dict(value="5.7"),                                        # not above 5.7
+        23: dict(test="2015-03-01T23:00:00Z"),                        # same day, later hour
+        24: dict(test="2015-03-02T00:00:01Z"),                        # next day: counts
+        25: dict(diabetes=None),                                      # no diabetes
+        26: dict(diabetes="2020-01-01"),                              # diagnosed later: counts
+        27: dict(test="2014-01-01T00:00:00Z"),                        # tested before the drug
+    }
+    for n, x in extra.items():
+        t["patients"].append(patient(n, birth=x.get("birth", "1960-05-10")))
+        if x.get("diabetes", "2010-01-01"):
+            t["conditions"].append(diagnosis(n, start=x.get("diabetes", "2010-01-01")))
+        t["medications"].append(prescription(n, start=x.get("start", "2015-03-01T09:00:00Z")))
+        t["observations"].append(hba1c(n, date=x.get("test", "2019-01-01T09:00:00Z"), value=x.get("value", "6.0")))
+    _, data = build(t)
+    assert data.research_question().count == 15
+    assert check_answer.answer(tmp_path / "run" / "in") == 15
+
+
+def test_first_metformin_date_is_the_earliest_row(build):
+    t = healthy_folder(12)
+    t["medications"].append(prescription(1, start="2017-01-01T09:00:00Z"))   # a later refill changes nothing
+    _, data = build(t)
+    assert data.research_question().count == 12
+
+
+def test_date_shift_changes_dates_but_not_the_answer(build):
+    t = healthy_folder(12)
+    t["patients"].append(patient(13, birth="1996-02-29"))                    # leap-day birthday
+    t["conditions"].append(diagnosis(13))
+    t["medications"].append(prescription(13, start="2014-02-28T09:00:00Z"))  # still 17
+    t["observations"].append(hba1c(13))
+    _, shifted = build(t, "shifted")
+    _, plain = build(t, "plain", shift=False)
+    assert shifted.research_question() == plain.research_question()
+    assert shifted.research_question().count == 12
+    dates = "SELECT patient_id, start_date FROM medication ORDER BY patient_id"
+    assert all(a != b for a, b in zip(fetch(shifted, dates), fetch(plain, dates)))
+    gap = "SELECT l.patient_id, julianday(l.date)-julianday(m.start_date) FROM lab l JOIN medication m USING (patient_id) ORDER BY 1"
+    assert fetch(shifted, gap) == fetch(plain, gap)
+
+
+# ---- cleaning ----
+
+def test_every_kind_of_bad_row_is_logged_and_nothing_is_lost(build):
+    t = healthy_folder(12)
+    t["patients"] += [patient(1, birth="1999-01-01"), patient(14, birth="not a date"), ["", *patient(15)[1:]]]
+    t["conditions"] += [diagnosis(1), ["2010-01-01", "", "", "v", "1", "x"], diagnosis(1, code=""),
+                        diagnosis(1, start=""), diagnosis(1, start="1900-01-01"), diagnosis(1, start="2999-01-01"),
+                        diagnosis(1, start="01/02/2010")]
+    t["medications"] += [prescription(2, start="2016-01-05T00:00:00Z", stop="2016-01-01T00:00:00Z"),
+                         prescription(2, start="2016-02-05T00:00:00Z", stop="2016-02-31T00:00:00Z")]
+    t["observations"] += [hba1c(1, value=""), hba1c(1, value="high"), hba1c(1, unit=""), hba1c(1, value="nan"),
+                          hba1c(1, unit="mg/dL"), hba1c(1, value="0.065")]
+    log, data = build(t)
+    assert reasons(log) == {
+        ("patients", "duplicate_patient_id"): 1, ("patients", "bad_birth_date"): 1, ("patients", "missing_patient_id"): 1,
+        ("conditions", "exact_copy"): 1, ("conditions", "missing_patient_id"): 1, ("conditions", "missing_code"): 1,
+        ("conditions", "missing_date"): 1, ("conditions", "before_birth"): 1, ("conditions", "future_date"): 1,
+        ("conditions", "impossible_date"): 1,
+        ("medications", "stop_before_start"): 1, ("medications", "bad_stop_date"): 1,
+        ("observations", "missing_value"): 1, ("observations", "not_a_number"): 2, ("observations", "unknown_unit"): 2,
+        ("observations", "implausible_value"): 1,
+    }
+    for _, rows_in, kept, rejected, removed in data.file_report():
+        assert rows_in == kept + rejected + removed
+    assert data.research_question().count == 12
+
+
+def test_logged_row_number_points_at_the_bad_row(build):
+    t = healthy_folder(12)
+    t["observations"].insert(4, hba1c(1, date="2020-02-30T09:00:00Z"))
+    log, _ = build(t)
+    assert log.rows()["row_number"].tolist() == [5]
+
+
+def test_row_with_too_many_columns_is_logged(build, tmp_path):
+    t = healthy_folder(12)
+    t["conditions"].append(diagnosis(1) + ["extra"])
+    log, data = build(t)
+    assert reasons(log) == {("conditions", "malformed_row"): 1}
+    assert data.research_question().count == 12
+
+
+def lab(n, code, name, value, unit):
+    return ["2016-03-01T09:00:00Z", f"sample-patient-{n:04d}", "", code, name, value, unit, "numeric"]
+
+
+def test_units_end_up_the_same_for_each_test(build):
+    t = healthy_folder(12)
+    protein, globulin = ("2885-2", "Protein"), ("10834-0", "Globulin")
+    t["observations"] += [lab(1, *protein, "72.0", "g/dL"), lab(2, *protein, "7.2", "g/dL"), lab(3, *protein, "72", "g/L"),
+                          lab(1, *globulin, "2.7", "g/L"), lab(2, *globulin, "2.7", "g/dL"), lab(3, *globulin, "27", "g/L")]
+    _, data = build(t)
+    rows = fetch(data, "SELECT code, value, unit, COUNT(*) FROM lab WHERE code != '4548-4' GROUP BY 1, 2, 3 ORDER BY 1")
+    assert rows == [("10834-0", 2.7, "g/dL", 3), ("2885-2", 7.2, "g/dL", 3)]
+
+
+def test_heart_trace_is_removed_but_the_row_stays(build):
+    t = healthy_folder(12)
+    t["observations"].append(["2016-03-01T09:00:00Z", "sample-patient-0001", "", "29303009",
+                              "Electrocardiographic procedure", "0.03 0.02 " * 50, "null", "text"])
+    _, data = build(t)
+    assert fetch(data, "SELECT text_value FROM lab WHERE code = '29303009'") == [("[removed]",)]
+
+
+def test_ages_of_90_and_over_are_grouped(build):
+    t = healthy_folder(12)
+    t["patients"].append(patient(13, birth="1915-01-01"))
+    t["conditions"].append(diagnosis(13))
+    _, data = build(t)
+    assert max(fetch(data, "SELECT age FROM condition"))[0] == 90
+
+
+@pytest.mark.parametrize("description, expected", [
+    ("24 HR Metformin hydrochloride 500 MG Extended Release Oral Tablet", "metformin"),
+    ("amLODIPine 2.5 MG Oral Tablet", "amlodipine"),
+    ("Acetaminophen 325 MG / oxyCODONE Hydrochloride 5 MG Oral Tablet", "acetaminophen / oxycodone"),
+    ("Metformin hydrochloride 500 MG / sitagliptin 50 MG Oral Tablet", "metformin / sitagliptin"),
+    ("Sodium Chloride 9 MG/ML Injectable Solution", "sodium chloride"),
+])
+def test_generic_names(description, expected):
+    assert generic_name("0", description, {}) == expected
+
+
+def test_brand_names_use_the_table():
+    assert generic_name("807283", "Mirena 52 MG Intrauterine System", brand_drugs()) == "levonorgestrel"
+
+
+# ---- privacy ----
+
+def test_no_identifier_or_real_date_is_in_the_output_file(build):
+    t = healthy_folder(12)
+    _, data = build(t)
+    content = data.path.read_bytes().lower()
+    for person in t["patients"]:
+        for private in (*person[:2], *person[3:8], person[11]):
+            assert private.lower().encode() not in content
+    for private in (b"sample-visit", b"sample-payer", b"2015-03-01"):
+        assert private not in content
+
+
+def test_made_up_ids_are_stable_and_depend_on_the_key(build, tmp_path):
+    ids = "SELECT patient_id FROM patient ORDER BY 1"
+    first = fetch(build(healthy_folder(), "a")[1], ids)
+    assert first == fetch(build(healthy_folder(), "b")[1], ids)
+    (tmp_path / "id.key").write_text("cd" * 32)
+    assert first != fetch(build(healthy_folder(), "c")[1], ids)
+
+
+@pytest.mark.parametrize("leak", ["Samplelast3", "seen by dr, SSN 999-00-0003 ok", "id=sample-patient-0003", "lives at 3 Sample Street now"])
+def test_a_leaked_identifier_stops_the_run(build, tmp_path, leak):
+    t = healthy_folder(12)
+    t["conditions"].append(diagnosis(1, code="123", name=leak))
+    with pytest.raises(privacy.PrivacyError) as error:
+        build(t)
+    assert leak not in str(error.value)
+    assert not list((tmp_path / "run").glob("clinical.*"))
+
+
+# ---- queries ----
+
+def test_counts_under_ten_are_refused_including_zero(build):
+    _, data = build(healthy_folder(10))
+    assert data.count_patients(diagnosis="44054006").count == 10
+    few, none = data.count_patients(drug="metformin", sex="M"), data.count_patients(diagnosis="no-such-code")
+    assert few.refused and none.refused and few == none      # 5 and 0 look identical
+
+
+def test_rare_items_are_not_listed(build):
+    t = healthy_folder(12)
+    t["conditions"].append(diagnosis(1, code="999", name="Rare condition"))
+    _, data = build(t)
+    assert [code for code, _ in data.diagnoses()] == ["44054006"]
+
+
+@pytest.mark.parametrize("question", [
+    {}, {"sex": "F"}, {"lab": "4548-4"}, {"lab": "4548-4", "compare": "> 0 OR 1=1 --", "value": 1},
+    {"diagnosis": "1", "min_age_at_drug_start": 18}, {"drug": "metformin", "lab_after_drug_start": True},
+])
+def test_unclear_questions_are_rejected(build, question):
+    _, data = build(healthy_folder())
+    with pytest.raises(QueryError):
+        data.count_patients(**question)
+
+
+def test_sql_in_a_filter_is_treated_as_plain_text(build):
+    _, data = build(healthy_folder())
+    assert data.count_patients(diagnosis="' OR '1'='1").refused
+
+
+# ---- unusable folders, and the demo ----
+
+def test_missing_file_and_missing_column_give_clear_errors(build, tmp_path):
+    folder = write_folder(tmp_path / "bad", healthy_folder())
+    (folder / "patients.csv").write_text("Id,GENDER\n1,F\n")
+    with pytest.raises(InputError, match="BIRTHDATE"):
+        run(folder, tmp_path / "out", tmp_path / "id.key", say=lambda _: None)
+    (folder / "patients.csv").unlink()
+    with pytest.raises(InputError, match="Missing file"):
+        run(folder, tmp_path / "out", tmp_path / "id.key", say=lambda _: None)
+
+
+def test_all_bad_input_demos_pass():
+    results = run_bad_inputs()
+    assert len(results) == 5 and all(r["passed"] for r in results), results
