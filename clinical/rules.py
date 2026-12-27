@@ -16,8 +16,14 @@ COLUMNS = {
     "observations": ["DATE", "PATIENT", "ENCOUNTER", "CODE", "DESCRIPTION", "VALUE", "UNITS", "TYPE"],
 }
 
-# Read only so the final privacy check can prove that none of them reached the output.
-IDENTIFIER_COLUMNS = ["Id", "SSN", "DRIVERS", "PASSPORT", "FIRST", "LAST", "MAIDEN", "ADDRESS", "BIRTHPLACE"]
+# Values collected before dropping columns, for the final privacy check.
+IDENTIFIER_COLUMNS = {
+    "patients": ["Id", "SSN", "DRIVERS", "PASSPORT", "ADDRESS", "BIRTHPLACE"],
+    "conditions": ["PATIENT", "ENCOUNTER"],
+    "medications": ["PATIENT", "ENCOUNTER", "PAYER"],
+    "observations": ["PATIENT", "ENCOUNTER"],
+}
+NAME_COLUMNS = ["FIRST", "LAST", "MAIDEN"]
 
 # What happened to a row, and why. Shown in the report.
 REASONS = {

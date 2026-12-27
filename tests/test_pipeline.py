@@ -207,6 +207,64 @@ def test_a_leaked_identifier_stops_the_run(build, tmp_path, leak):
     assert not list((tmp_path / "run").glob("clinical.*"))
 
 
+@pytest.mark.parametrize("leak", [
+    "Patient May Bell", "Reviewed by MAY BELL.", "Bell, May", "May", "Bell", "Reed",
+    "Patient May Reed", "Reed, May", "Seen by Samplelast3.", "Patient Samplefirst2",
+    "Born in Sampletown, Samplestate US.", "Lives at 3 Sample Street.",
+    "Licence: S99900003.", "Passport: X99900003X.",
+])
+def test_private_text_blocks_release(build, tmp_path, leak):
+    t = healthy_folder()
+    t["patients"][0][6:9] = ["May", "Bell", "Reed"]
+    t["conditions"][0][-1] = leak
+    with pytest.raises(privacy.PrivacyError) as error:
+        build(t)
+    assert str(error.value) == "A real identifier was found in condition.name. Draft discarded."
+    assert not list((tmp_path / "run").glob("clinical.*"))
+
+
+@pytest.mark.parametrize("source, column, original", [
+    ("conditions", 3, "condition-visit"),
+    ("medications", 4, "medication-visit"),
+    ("observations", 2, "lab-visit"),
+    ("medications", 3, "payer-X"),
+])
+def test_original_id_in_lab_text_preserves_previous_database(build, tmp_path, source, column, original):
+    _, previous = build(healthy_folder())
+    before = previous.path.read_bytes()
+    t = healthy_folder()
+    t[source][0][column] = original
+    t["observations"].append(["2016-03-01", t["patients"][0][0], "", "note", "Note",
+                              f"Reference: {original}.", "", "text"])
+    with pytest.raises(privacy.PrivacyError) as error:
+        build(t)
+    assert str(error.value) == "A real identifier was found in lab.text_value. Draft discarded."
+    assert not previous.path.with_suffix(".draft").exists()
+    assert previous.path.read_bytes() == before
+
+
+def test_numeric_id_is_detected_as_a_whole_number(build):
+    t = healthy_folder()
+    for i, patient_row in enumerate(t["patients"]):
+        patient_row[0] = str(i + 1)
+        t["conditions"][i][2] = t["medications"][i][2] = t["observations"][i][1] = patient_row[0]
+    # Dates and lab code 4548-4 must be safe even with patient ID 4.
+    _, data = build(t)
+    assert data.research_question().count == 12
+    t["conditions"][0][-1] = "Patient ID: 4."
+    with pytest.raises(privacy.PrivacyError, match="condition.name"):
+        build(t)
+
+
+def test_common_words_and_clinical_terms_are_allowed(build):
+    t = healthy_folder()
+    t["patients"][0][6:9] = ["May", "Bell", "Reed"]
+    t["conditions"][0][-1] = "Patient may experience pain"
+    t["conditions"][1][-1] = "Bell's palsy"
+    _, data = build(t)
+    assert data.research_question().count == 12
+
+
 # ---- queries ----
 
 def test_counts_under_ten_are_refused_including_zero(build):

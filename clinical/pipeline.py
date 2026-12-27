@@ -36,13 +36,12 @@ CREATE INDEX lab_code ON lab (code, patient_id, date, value);
 def run(data_folder, output_folder, key_file, today=None, shift=True, say=print):
     """Build <output_folder>/clinical.db. Returns the RowLog. `shift=False` is only for tests."""
     today = pd.Timestamp(today or pd.Timestamp.now().date())
-    log, raw, identifiers = RowLog(), {}, set()
+    log, raw, identifiers = RowLog(), {}, privacy.IdentifierIndex()
     key = privacy.load_or_create_key(key_file)
 
     for name in ("patients", "conditions", "medications", "observations"):
         say(f"Reading {name}.csv")
-        raw[name], found = ingest.read_csv(data_folder, name, log)
-        identifiers |= found
+        raw[name] = ingest.read_csv(data_folder, name, log, identifiers)
 
     say("Cleaning")
     patients = normalize.clean_patients(raw.pop("patients"), log)

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .rules import COLUMNS, IDENTIFIER_COLUMNS
+from .rules import COLUMNS
 
 
 class InputError(Exception):
@@ -49,7 +49,7 @@ def read_rows(path):
     return pd.DataFrame(list(good.values()), columns=header, index=list(good), dtype=str), pd.Index(bad)
 
 
-def read_csv(folder, name, log):
+def read_csv(folder, name, log, identifiers):
     path = Path(folder) / f"{name}.csv"
     if not path.is_file():
         raise InputError(f"Missing file: {path}")
@@ -65,11 +65,5 @@ def read_csv(folder, name, log):
     log.add(name, "exact_copy", frame.index[copies])
     frame = frame[~copies]
 
-    identifiers = set()
-    if name == "patients":
-        present = [c for c in IDENTIFIER_COLUMNS if c in frame]
-        identifiers = {v.strip() for c in present for v in frame[c] if v.strip()}
-        full_names = frame.get("FIRST", "") + " " + frame.get("LAST", "")
-        identifiers |= {v.strip() for v in full_names if v.strip()} if len(frame) else set()
-    frame = frame[COLUMNS[name]].apply(lambda column: column.str.strip())
-    return frame, identifiers
+    identifiers.collect(name, frame)
+    return frame[COLUMNS[name]].apply(lambda column: column.str.strip())

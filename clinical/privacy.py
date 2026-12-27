@@ -8,8 +8,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .rules import IDENTIFIER_COLUMNS, NAME_COLUMNS
+
 MAX_SHIFT_DAYS = 365
-SAFE_SHAPE = re.compile(r"^(?:[PE][0-9a-f]{16}|\d{4}-\d{2}-\d{2})$")  # our own IDs and dates
 
 
 class PrivacyError(Exception):
@@ -61,14 +62,63 @@ def shifted_text(dates, days):
     return text
 
 
-def check_no_identifiers(connection, identifiers):
-    """Compare every text cell in the finished database with every real identifier.
+def _words(value):
+    """Use the same words for 'Bell, MAY' and 'bell may'."""
+    # Keep numbers like 2016-03-01 and 4548-4 together. Neither contains ID "4".
+    return re.findall(r"\d+(?:[./-]\d+)+|[^\W_]+", value.casefold())
 
-    This is a safety net behind the column list in rules.py. The message says where the
-    problem is, but never repeats the private value."""
-    exact = {i.casefold() for i in identifiers}
-    # Long values with a digit (IDs, SSNs, addresses) are also searched for inside longer text.
-    inside = {i for i in exact if len(i) >= 8 and any(c.isdigit() for c in i)}
+
+class IdentifierIndex:
+    """Keep ordinary single names separate from values we look for inside sentences."""
+    def __init__(self):
+        self.whole_names = set()
+        self.phrases = {}  # number of words -> set of phrases of that length
+
+    def add_phrase(self, value):
+        words = _words(value)
+        if words:
+            self.phrases.setdefault(len(words), set()).add(" ".join(words))
+
+    def collect(self, file, frame):
+        for column in IDENTIFIER_COLUMNS[file]:
+            if column in frame:
+                for value in frame[column].unique():
+                    self.add_phrase(value)
+
+        if file != "patients":
+            return
+        for column in NAME_COLUMNS:
+            if column in frame:
+                for name in frame[column].unique():
+                    if any(c.isdigit() for c in name):
+                        self.add_phrase(name)
+                    else:
+                        words = _words(name)
+                        if words:
+                            self.whole_names.add(" ".join(words))
+
+        # Pair only names belonging to the same person, in either order.
+        for surname in ("LAST", "MAIDEN"):
+            if "FIRST" in frame and surname in frame:
+                for first, last in zip(frame["FIRST"], frame[surname]):
+                    if first.strip() and last.strip():
+                        self.add_phrase(f"{first} {last}")
+                        self.add_phrase(f"{last} {first}")
+
+    def matches(self, value):
+        words = _words(value)
+        if " ".join(words) in self.whole_names:
+            return True
+        # Only full names, names with digits and other identifiers are checked inside sentences.
+        for size, phrases in self.phrases.items():
+            for start in range(len(words) - size + 1):
+                if " ".join(words[start:start + size]) in phrases:
+                    return True
+        return False
+
+
+def check_no_identifiers(connection, identifiers):
+    """Report only the table and column, never the value that triggered the check."""
     tables = [r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")]
     cells = 0
     for table in tables:
@@ -76,17 +126,6 @@ def check_no_identifiers(connection, identifiers):
             query = f'SELECT DISTINCT "{column}" FROM "{table}" WHERE typeof("{column}")=\'text\''
             for (value,) in connection.execute(query):
                 cells += 1
-                text = value.casefold()
-                if text in exact or (not SAFE_SHAPE.match(value) and _contains_any(text, inside)):
-                    raise PrivacyError(f"A real identifier was found in {table}.{column}. Output deleted.")
+                if identifiers.matches(value):
+                    raise PrivacyError(f"A real identifier was found in {table}.{column}. Draft discarded.")
     return cells
-
-
-def _contains_any(text, identifiers):
-    words = re.findall(r"[\w'.-]+", text)
-    longest = 6  # addresses have up to six words
-    for size in range(1, longest + 1):
-        for start in range(len(words) - size + 1):
-            if " ".join(words[start:start + size]) in identifiers:
-                return True
-    return False
