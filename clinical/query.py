@@ -102,8 +102,12 @@ class ClinicalData:
             HAVING COUNT(DISTINCT m.patient_id) >= ? ORDER BY 1""", (MINIMUM,))]
 
     def labs(self):
-        return self._rows("""SELECT code, MIN(name), MIN(unit) FROM lab WHERE value IS NOT NULL GROUP BY code
-            HAVING COUNT(DISTINCT patient_id) >= ? ORDER BY 2""", (MINIMUM,))
+        # Count from the index first, then look up one name and unit per test. Much faster.
+        return self._rows("""SELECT code,
+                (SELECT name FROM lab n WHERE n.code = common.code LIMIT 1) AS name,
+                (SELECT unit FROM lab u WHERE u.code = common.code LIMIT 1)
+            FROM (SELECT code FROM lab WHERE value IS NOT NULL GROUP BY code
+                  HAVING COUNT(DISTINCT patient_id) >= ?) common ORDER BY name""", (MINIMUM,))
 
     # The cleaning report counts file rows, not patients.
     def file_report(self):

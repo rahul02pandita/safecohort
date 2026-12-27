@@ -29,7 +29,7 @@ CREATE TABLE report_rows (file TEXT, row_number INTEGER, action TEXT, reason TEX
 INDEXES = """
 CREATE INDEX condition_code ON condition (code, patient_id);
 CREATE INDEX medication_drug ON medication (drug, patient_id, start_date);
-CREATE INDEX lab_code ON lab (code, patient_id, date);
+CREATE INDEX lab_code ON lab (code, patient_id, date, value);
 """
 
 
