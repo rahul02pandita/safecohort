@@ -24,11 +24,13 @@ Names, addresses and original IDs are removed from the selected output fields. A
 
 The query API refuses counts below 10, including zero.
 
+**Safe answers that are unsafe together:** 70 patients had an HbA1c above 5.7% at any time, and 66 had one after starting metformin. Both counts are allowed, but subtracting them reveals a group of four. The demo remembers the groups it has counted and refuses the second answer. Claude suggested this feature. I chose it because the brief asks how to handle linked queries, and I wanted to show it working.
+
 Claude suggested a final privacy check. I chose this extra feature because other fields can still contain IDs. The pipeline discards the draft if it finds a known identifier. For example, if 2 is a patient ID, it blocks "Patient ID: 2" and allows "Type 2 diabetes".
 
 ## Testing and safety checks
 
-All 168 tests passed. Both the pipeline and the independent script returned 66 on the original data and on a copy with numbered patient and visit IDs. All five bad-input demos passed using invented patients.
+All 185 tests passed. Both the pipeline and the independent script returned 66 on the original data and on a copy with numbered patient and visit IDs. All six bad-input demos passed using invented patients.
 
 | Bad input | Response |
 |---|---|
@@ -37,22 +39,21 @@ All 168 tests passed. Both the pipeline and the independent script returned 66 o
 | 30 February | Rejected |
 | Unknown patient ID | Rejected |
 | Query matching exactly one patient | Refused |
+| Two allowed counts that differ by one patient | Second answer refused |
 
 ## Limitations
 
-Both counts cover patients with type 2 diabetes who were at least 18 when they first started metformin. Of those patients, 70 had an HbA1c above 5.7% at any time. Only 66 had one on a later calendar day than their first metformin prescription. Subtracting the counts reveals a group of four.
-
-I would track each researcher's queries, block combinations that reveal groups of fewer than 10 patients, round published counts and limit repeated requests. These controls are not implemented.
+The linked-query check covers one session. Refreshing the page, sharing answers with another person or combining many answers can avoid it. In a real service I would keep each signed-in researcher's history, round published counts, limit repeated requests and have a person review unusual patterns.
 
 Protein and globulin corrections rely on patterns in this data. Some unusual lab values remain. The privacy check can miss short IDs without a recognised label, names in sentences, birth dates and IDs written without dashes. It cannot guarantee anonymity.
 
 ## What I left out and why
 
-I left out race, county and birth year to make patients harder to identify. Costs and payer details were unnecessary for this research question. I chose a local Python query API instead of a web API so I could focus on data accuracy and privacy. I explained how to handle linked queries but left tracking them for future work, as the brief only asks for a written explanation.
+I left out race, county and birth year to make patients harder to identify. Costs and payer details were unnecessary for this research question. I chose a local Python query API instead of a web API so I could focus on data accuracy and privacy. I left out logins, so query history is not saved between sessions.
 
 ## AI log
 
-Claude Code wrote the first version of the code, tests and documents. Codex reviewed and improved them. Claude fixed several issues. Codex then added checks and tests for labelled IDs. Both suggested options. I chose the problem, design, cleaning rules and privacy approach, and approved the changes. I turned down one AI idea, a separate data quality page.
+Claude Code wrote the first version of the code, tests and documents. Codex reviewed and improved them. Claude fixed several issues. Codex then added checks and tests for labelled IDs. Claude added the linked-query check and restyled the screen. Both suggested options. I chose the problem, design, cleaning rules and privacy approach, and approved the changes. I turned down one AI idea, a separate data quality page.
 
 | AI tool | Mistake | Correction |
 |---|---|---|

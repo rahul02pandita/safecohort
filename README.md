@@ -43,9 +43,9 @@ The folder must contain `patients.csv`, `conditions.csv`, `medications.csv` and 
 | Command | What it does |
 |---|---|
 | `streamlit run app.py` | Opens the demo screen |
-| `python run_bad_inputs.py` | Gives the pipeline five bad inputs and shows its response |
+| `python run_bad_inputs.py` | Gives the pipeline six bad inputs and shows its response |
 | `python check_answer.py --data <folder>` | Works out the answer a second way, straight from the raw files |
-| `python -m pytest` | Runs the tests. All 168 passed on the test PC. |
+| `python -m pytest` | Runs the tests. All 185 passed on the test PC. |
 
 The pipeline makes two private things that git ignores: `output/clinical.db` (the clean dataset) and `private/id.key` (the secret key behind the made-up IDs). Keep both files local. Do not upload the raw data, the database or the key.
 
@@ -60,6 +60,25 @@ data.count_patients(diagnosis="44054006", drug="metformin").message
 ```
 
 Filters: `diagnosis`, `drug`, `lab` with `compare` and `value`, `lab_after_drug_start`, `min_age_at_drug_start` and `sex`. The API and the independent checker refuse patient counts from 0 through 9 with the same message. The cleaning reports also hide counts of 1 to 9 patients, together with the totals that would reveal them. Counts of file rows can differ from counts of people.
+
+### Safe answers that are unsafe together
+
+70 patients had a high HbA1c at any time and 66 had one after starting metformin. Both counts are allowed, but subtracting them reveals a group of 4. `ResearchSession` remembers the groups already counted and refuses an answer that would allow this:
+
+```python
+from clinical.query import RESEARCH_QUESTION
+from clinical.session import ResearchSession
+
+session = ResearchSession(data)
+session.count_patients(**RESEARCH_QUESTION).message
+# '66 patients match.'
+session.count_patients(diagnosis="44054006", drug="metformin", lab="4548-4", value=5.7).message
+# 'Refused: together with an earlier answer, this would reveal a group of fewer than 10 patients.'
+```
+
+It compares groups when one sits inside the other. It also remembers what two answers give when added or subtracted, so it catches some longer tricks, such as asking for women and men separately and adding them. The demo screen uses it and treats the answers on its Answer tab as already given.
+
+Its limits: `ClinicalData` answers each question on its own, without this check. The memory lasts for one session, so refreshing the page or working with another person avoids it. It can miss combinations of several answers. The refusal also hints that the count is close to an earlier one. A real service would keep the history for each signed-in researcher.
 
 ## How the cleaning rules work
 
@@ -108,6 +127,7 @@ The audit log records file names, row numbers and reasons without copying the or
 | `clinical/privacy.py` | Made-up IDs, date shifting and the final leak check |
 | `clinical/pipeline.py` | Runs the steps in order and saves the dataset |
 | `clinical/query.py` | The query API |
+| `clinical/session.py` | Refuses answers that are unsafe together with earlier ones |
 | `rules/*.csv` | Standard unit for each lab test, and generic names for brand drugs |
 
 Read the [one-page report](REPORT.pdf) or its [Markdown version](REPORT.md) for the design, limitations and AI log.

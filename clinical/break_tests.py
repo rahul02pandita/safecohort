@@ -3,9 +3,10 @@ import tempfile
 from pathlib import Path
 
 from .pipeline import run
-from .query import MINIMUM, ClinicalData
+from .query import MINIMUM, RESEARCH_QUESTION, ClinicalData
 from .rules import REASONS
 from .sample import BAD_INPUTS, hba1c, healthy_folder, write_folder
+from .session import ResearchSession
 
 PATIENTS = MINIMUM + 2  # just enough people for the research question to be answered
 
@@ -56,5 +57,17 @@ def run_bad_inputs():
             "input": "Count patients with diabetes, metformin and HbA1c above 8%.",
             "response": higher.message, "answer_before": None, "answer_after": None,
             "passed": total.count == PATIENTS and lower.count == PATIENTS - 1 and higher.refused,
+        })
+
+        # The same person, reached another way: two allowed counts that differ by one.
+        session = ResearchSession(sample)
+        first = session.count_patients(**RESEARCH_QUESTION)
+        second = session.count_patients(**filters, compare="<=")
+        results.append({
+            "test": "Two safe questions that together single out one patient",
+            "input": "First ask for the research answer. Then count patients with HbA1c of 8% or less.",
+            "response": f"First: {first.message} Second: {second.message}",
+            "answer_before": None, "answer_after": None,
+            "passed": first.count == PATIENTS and lower.count == PATIENTS - 1 and second.refused,
         })
     return results

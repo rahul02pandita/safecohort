@@ -547,21 +547,21 @@ def test_missing_file_and_missing_column_give_clear_errors(build, tmp_path):
 
 def test_all_bad_input_demos_pass():
     results = run_bad_inputs()
-    assert len(results) == 5 and all(r["passed"] for r in results), results
+    assert len(results) == 6 and all(r["passed"] for r in results), results
 
 
 def test_single_patient_demo_really_matches_one(monkeypatch):
     # Observe the actual count only in this test, before the API hides it.
     counts = []
-    protect = ClinicalData._protect
+    protect = ClinicalData.protect
 
     def record_count(count):
         counts.append(count)
         return protect(count)
 
-    monkeypatch.setattr(ClinicalData, "_protect", staticmethod(record_count))
-    demo = run_bad_inputs()[-1]
-    assert counts[-3:] == [12, 11, 1]
+    monkeypatch.setattr(ClinicalData, "protect", staticmethod(record_count))
+    demo = run_bad_inputs()[-2]
+    assert counts[-5:] == [12, 11, 1, 12, 11]   # the last two are the linked questions
     assert demo["passed"]
     assert demo["answer_before"] is None and demo["answer_after"] is None
     assert demo["response"] == "Refused: fewer than 10 patients match."
@@ -580,7 +580,7 @@ def test_single_patient_demo_fails_for_other_refused_counts(monkeypatch, high_re
     monkeypatch.setattr(break_tests, "healthy_folder", sample)
     if high_results == 0:
         monkeypatch.setattr(break_tests, "hba1c", lambda n, value: hba1c(n, value="8.0"))
-    demo = run_bad_inputs()[-1]
+    demo = run_bad_inputs()[-2]
     assert not demo["passed"]
     assert demo["response"] == "Refused: fewer than 10 patients match."
 

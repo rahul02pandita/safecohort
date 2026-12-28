@@ -56,6 +56,9 @@ def _minimum_age(age):
         raise QueryError(message)
     return years
 
+RESEARCH_QUESTION = dict(diagnosis=TYPE_2_DIABETES, drug="metformin", min_age_at_drug_start=18,
+                         lab=HBA1C, compare=">", value=5.7, lab_after_drug_start=True)
+
 
 @dataclass(frozen=True)
 class Answer:
@@ -78,9 +81,13 @@ class ClinicalData:
         with closing(sqlite3.connect(f"{self.path.as_uri()}?mode=ro", uri=True)) as connection:
             return connection.execute(sql, values).fetchall()
 
-    def count_patients(self, diagnosis=None, drug=None, lab=None, compare=">", value=None,
-                       lab_after_drug_start=False, min_age_at_drug_start=None, sex=None):
-        """Count patients who match every filter that is given.
+    def count_patients(self, **filters):
+        """Count patients who match every filter that is given. The filters are listed in `matching`."""
+        return self.protect(len(self.matching(**filters)))
+
+    def matching(self, diagnosis=None, drug=None, lab=None, compare=">", value=None,
+                 lab_after_drug_start=False, min_age_at_drug_start=None, sex=None):
+        """The made-up IDs of patients who match every filter that is given. For counting only: never show them.
 
         diagnosis: SNOMED code          drug: generic ingredient, e.g. "metformin"
         lab: LOINC code, used with compare and value (in the standard unit)
@@ -129,19 +136,18 @@ class ClinicalData:
             where.append("p.sex = ?")
             values.append(sex)
 
-        sql = f"SELECT COUNT(*) FROM patient p {' '.join(joins)} WHERE {' AND '.join(where) or '1'}"
-        return self._protect(self._rows(sql, values)[0][0])
+        sql = f"SELECT p.patient_id FROM patient p {' '.join(joins)} WHERE {' AND '.join(where) or '1'}"
+        return frozenset(row[0] for row in self._rows(sql, values))
 
     @staticmethod
-    def _protect(count):
+    def protect(count):
         if count < MINIMUM:
             return Answer(None, f"Refused: fewer than {MINIMUM} patients match.")
         return Answer(count, f"{count:,} patients match.")
 
     def research_question(self):
         """Patients aged 18+ at first metformin, with type 2 diabetes, and an HbA1c above 5.7% on a later day."""
-        return self.count_patients(diagnosis=TYPE_2_DIABETES, drug="metformin", min_age_at_drug_start=18,
-                                   lab=HBA1C, compare=">", value=5.7, lab_after_drug_start=True)
+        return self.count_patients(**RESEARCH_QUESTION)
 
     # Choices for the screen. Anything seen in fewer than 10 patients is left out,
     # because its presence in a list would already say that someone has it.
