@@ -24,11 +24,11 @@ Names, addresses and original IDs are removed from the selected output fields. A
 
 The query API refuses counts below 10, including zero.
 
-**Extra feature:** Claude suggested the final privacy check. I chose it because removing sensitive columns alone may still leave identifying information inside other fields. A final privacy check searches the database for known identifiers. If a match is found, the pipeline stops and discards the new database. This check reduces the risk of leaks but cannot guarantee complete anonymity.
+Claude suggested a final privacy check. I chose this extra feature because other fields can still contain IDs. The pipeline discards the draft if it finds a known identifier. For example, if 2 is a patient ID, it blocks "Patient ID: 2" and allows "Type 2 diabetes".
 
 ## Testing and safety checks
 
-All 151 automated tests passed. Five demonstrations using invented patients showed how the system handles bad inputs.
+All 162 tests passed. Both the pipeline and the independent script returned 66 on the original data and on a copy with numbered patient and visit IDs. All five bad-input demos passed using invented patients.
 
 | Bad input | Response |
 |---|---|
@@ -44,7 +44,7 @@ Both counts cover patients with type 2 diabetes who were at least 18 when they f
 
 I would track each researcher's queries, block combinations that reveal groups of fewer than 10 patients, round published counts and limit repeated requests. These controls are not implemented.
 
-The protein and globulin corrections are based on patterns in the data. Some unusual lab values remain. The privacy check can miss single names inside sentences, names with a middle initial, birth dates, short ID numbers and IDs written without dashes.
+Protein and globulin corrections rely on patterns in this data. Some unusual lab values remain. The privacy check can miss short IDs without a recognised label, names in sentences, birth dates and IDs written without dashes. It cannot guarantee anonymity.
 
 ## What I left out and why
 
@@ -52,7 +52,7 @@ I left out race, county and birth year to make patients harder to identify. Cost
 
 ## AI log
 
-Claude Code wrote the first version of the code, tests and documents. Codex reviewed it and wrote improvements. Claude then reviewed those and wrote fixes. Both suggested options. I chose the problem, design, cleaning rules and privacy approach, and approved the changes. I turned down one AI idea, a separate data quality page.
+Claude Code wrote the first version of the code, tests and documents. Codex reviewed and improved them. Claude fixed several issues. Codex then added checks and tests for labelled IDs. Both suggested options. I chose the problem, design, cleaning rules and privacy approach, and approved the changes. I turned down one AI idea, a separate data quality page.
 
 | AI tool | Mistake | Correction |
 |---|---|---|
@@ -60,4 +60,4 @@ Claude Code wrote the first version of the code, tests and documents. Codex revi
 | Claude | Damaged CSV files could cause silent data loss | Added checks before reading |
 | Codex | Mistook parts of dates for patient IDs | Improved identifier matching |
 | Codex | Created an incorrect duplicate-row test | Corrected the test data |
-| Codex | New privacy check refused good data with numbered patient IDs | Short numbers are no longer searched for |
+| Codex | Blocked valid records with numbered patient IDs | Checked short numbers only after ID labels |

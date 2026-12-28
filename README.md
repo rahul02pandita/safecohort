@@ -6,7 +6,7 @@ Built by Rahul Pandita for Problem 3 (Mini Clinical Data Platform) of the Dumroo
 
 **Research question:** How many patients aged 18 or over when they started metformin, with type 2 diabetes, had at least one HbA1c above 5.7% on a later calendar day than their first metformin prescription?
 
-**Answer: 66 patients.** A second script that shares no code with the pipeline gets the same number from the raw files.
+**Answer: 66 patients.** An independent script confirmed this from the raw files. Both the pipeline and the script also returned 66 on a copy where only the patient and visit IDs changed to consecutive numbers.
 
 ## Set up
 
@@ -45,7 +45,7 @@ The folder must contain `patients.csv`, `conditions.csv`, `medications.csv` and 
 | `streamlit run app.py` | Opens the demo screen |
 | `python run_bad_inputs.py` | Gives the pipeline five bad inputs and shows its response |
 | `python check_answer.py --data <folder>` | Works out the answer a second way, straight from the raw files |
-| `python -m pytest` | Runs the tests. All 151 passed on the test PC. |
+| `python -m pytest` | Runs the tests. All 162 passed on the test PC. |
 
 The pipeline makes two private things that git ignores: `output/clinical.db` (the clean dataset) and `private/id.key` (the secret key behind the made-up IDs). Keep both files local. Do not upload the raw data, the database or the key.
 
@@ -92,7 +92,9 @@ The audit log records file names, row numbers and reasons without copying the or
 - The pipeline treats different test codes separately, even when their descriptions are similar.
 - New brand names may need an entry in `rules/brand_drugs.csv` to identify the ingredients correctly.
 - The pipeline loads the four files into memory. Much larger datasets may need to be read in smaller batches.
-- The privacy check is a safety net. The main protection is that only listed columns are saved. The check can miss single names inside sentences, names with a middle initial, birth dates, and ID numbers written without their dashes. It skips values too ordinary to prove a leak: plain numbers under 9 digits, single words, and anything under 4 characters. Otherwise patient 2 would match "type 2 diabetes" and good data would be refused.
+- The pipeline saves only selected columns. Before replacing the previous database, it checks the draft for known identifiers in text fields. If it finds a match, it discards the draft and keeps the previous database.
+- Some IDs also appear in ordinary medical text. For these IDs, the check looks for a recognised label followed by a matching ID from the input. This applies to numbers with fewer than nine digits, single words made entirely of letters and IDs shorter than four characters. For example, if 2 is a patient ID, the check blocks `Patient ID: 2` and allows `Type 2 diabetes`.
+- The check can miss these IDs if the label is missing or unfamiliar. It can also miss single names in sentences, names with a middle initial, birth dates and IDs written without their usual dashes.
 - Anyone with the secret key and original patient IDs can link the replacement IDs back to patients.
 - Testing was done on Windows with Python 3.14. Other operating systems and Python versions remain unverified.
 
