@@ -22,9 +22,10 @@ st.html("""<style>
 .hero h1 {color: white; font-size: 2.5rem; margin: 0; padding: 0}
 .hero p {margin: .3rem 0 0; font-size: 1.1rem; color: #e3effa}
 [data-testid="stTab"] p, button[data-baseweb="tab"] p {font-size: 1.1rem; font-weight: 600}
-.st-key-answer {background: #eef6ff; border-left: 6px solid #1f6fb2; border-radius: 12px; padding: 1.1rem 1.5rem}
+.st-key-answer {background: #c5daee; border-left: 6px solid #1f6fb2; border-radius: 12px; padding: 1.1rem 1.5rem}
 .st-key-answer [data-testid="stMetricValue"] {font-size: 3.4rem; font-weight: 700; color: #12355b}
 .st-key-answer [data-testid="stMetricLabel"] p {font-size: 1.1rem}
+[data-testid="stCaptionContainer"] {color: #3d5168; opacity: 1}
 </style>
 <div class="hero"><h1>SafeCohort</h1>
 <p>Messy patient files in. One clean, private dataset out. Synthetic patients only.</p></div>""")
@@ -91,10 +92,10 @@ with answer_tab:
         st.subheader("How we got there")
         chart = px.bar(shown, x="Patients", y="Step", orientation="h", text="Patients",
                        color_discrete_sequence=["#1f6fb2"])
-        chart.update_traces(width=0.5, textposition="outside", cliponaxis=False, textfont_size=15, marker_cornerradius=4,
+        chart.update_traces(width=0.5, textposition="outside", cliponaxis=False, textfont=dict(size=15, color="#14273d"), marker_cornerradius=4,
                             hovertemplate="%{y}: %{x} patients<extra></extra>")
         chart.update_xaxes(visible=False, range=[0, shown["Patients"].max() * 1.1])
-        chart.update_yaxes(title=None, autorange="reversed", ticksuffix="  ", tickfont_size=14)
+        chart.update_yaxes(title=None, autorange="reversed", ticksuffix="  ", tickfont=dict(size=14, color="#14273d"))
         chart.update_layout(height=280, margin=dict(l=0, r=0, t=0, b=0), plot_bgcolor="rgba(0,0,0,0)")
         st.plotly_chart(chart, width="stretch", config={"displayModeBar": False})
     st.caption("First metformin date = earliest prescription. The HbA1c test must be on a later calendar day.")
