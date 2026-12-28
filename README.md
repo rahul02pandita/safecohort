@@ -45,7 +45,7 @@ The folder must contain `patients.csv`, `conditions.csv`, `medications.csv` and 
 | `streamlit run app.py` | Opens the demo screen |
 | `python run_bad_inputs.py` | Gives the pipeline five bad inputs and shows its response |
 | `python check_answer.py --data <folder>` | Works out the answer a second way, straight from the raw files |
-| `python -m pytest` | Runs the tests. All 162 passed on the test PC. |
+| `python -m pytest` | Runs the tests. All 168 passed on the test PC. |
 
 The pipeline makes two private things that git ignores: `output/clinical.db` (the clean dataset) and `private/id.key` (the secret key behind the made-up IDs). Keep both files local. Do not upload the raw data, the database or the key.
 

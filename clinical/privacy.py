@@ -86,7 +86,8 @@ _LABELLED_ID = re.compile(
     r"(?:patient|visit|encounter|payer|member|medical record)[\s_-]*(?:id|identifier|number|no|(?=[:=#]))"
     r"|passport|licen[cs]e|ssn|mrn|id|identifier"
     r")(?:[\s_-]+(?:number|no|id))?"
-    r"""[\s.:=#'"-]+(\w+(?:[./-]\w+)*)"""
+    # Accept "ID is 4" and punctuation around the value, such as "ID: (4)".
+    r"(?:\s+is\b)?\W+(\w+(?:[./-]\w+)*)"
 )
 
 

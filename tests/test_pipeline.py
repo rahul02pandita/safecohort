@@ -307,8 +307,16 @@ def test_original_id_in_lab_text_preserves_previous_database(build, tmp_path, so
     assert previous.path.read_bytes() == before
 
 
-@pytest.mark.parametrize("first_id", [1, 495, 860970, 900000001])
-def test_numbered_ids_allow_clinical_numbers_but_block_labelled_ids(build, first_id):
+@pytest.mark.parametrize("first_id, note", [
+    (1, "Patient ID: 4"),
+    (1, "Patient ID: (4)"),
+    (1, "Patient ID: [4]"),
+    (1, "Patient ID is 4"),
+    (495, "Patient ID: 498"),
+    (860970, "Patient ID: 860973"),
+    (900000001, "Patient ID: 900000004"),
+])
+def test_numbered_ids_allow_clinical_numbers_but_block_labelled_ids(build, first_id, note):
     # The IDs overlap with type 2, a dose of 500 mg and the drug code 860975.
     t = healthy_folder()
     for i, patient_row in enumerate(t["patients"]):
@@ -320,7 +328,7 @@ def test_numbered_ids_allow_clinical_numbers_but_block_labelled_ids(build, first
     _, data = build(t)
     assert data.research_question().count == 12
     previous = data.path.read_bytes()
-    t["conditions"][0][-1] = f"A note: Patient ID: {first_id + 3}."
+    t["conditions"][0][-1] = f"A note: {note}."
     with pytest.raises(privacy.PrivacyError) as error:
         build(t)
     assert str(error.value) == "A real identifier was found in condition.name. Draft discarded."
@@ -330,6 +338,9 @@ def test_numbered_ids_allow_clinical_numbers_but_block_labelled_ids(build, first
 
 @pytest.mark.parametrize("source, column, original, note", [
     ("patients", 0, "AB1", "Patient ID: AB1"),
+    ("patients", 0, "AB1", "Patient ID is (ab1)"),
+    ("conditions", 3, "12345678", "Visit ID: [12345678]"),
+    ("medications", 4, "42", "Encounter_ID={42}"),
     ("patients", 0, "ABCDEFGH", "Patient ID: ABCDEFGH"),
     ("conditions", 3, "12345678", "Visit ID: 12345678"),
     ("medications", 4, "42", "Encounter_ID=42"),
@@ -355,6 +366,8 @@ def test_short_ids_require_a_label_and_an_exact_match(build):
     t = healthy_folder()
     t["conditions"][0][3] = "4"
     t["conditions"][0][-1] = "Type 4, visit ID: 40, patient ID: 14, lab 4548-4"
+    t["conditions"][1][-1] = "Visit ID: (40), patient ID is [14], visit ID: (4548-4)"
+    t["conditions"][2][-1] = "Patient ID: [2026-04-04], type (4), dose [4] mg"
     _, data = build(t)
     assert data.research_question().count == 12
 

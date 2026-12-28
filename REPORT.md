@@ -28,7 +28,7 @@ Claude suggested a final privacy check. I chose this extra feature because other
 
 ## Testing and safety checks
 
-All 162 tests passed. Both the pipeline and the independent script returned 66 on the original data and on a copy with numbered patient and visit IDs. All five bad-input demos passed using invented patients.
+All 168 tests passed. Both the pipeline and the independent script returned 66 on the original data and on a copy with numbered patient and visit IDs. All five bad-input demos passed using invented patients.
 
 | Bad input | Response |
 |---|---|
