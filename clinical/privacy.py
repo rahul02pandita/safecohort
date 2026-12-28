@@ -79,10 +79,22 @@ def _too_ordinary(words):
     return len(text) < 4 or (len(words) == 1 and text.isalpha())
 
 
+# Check ambiguous IDs only after an explicit label. Capture the whole value so
+# an ID of 4 does not match 40, a date or a code like 4548-4.
+_LABELLED_ID = re.compile(
+    r"\b(?:"
+    r"(?:patient|visit|encounter|payer|member|medical record)[\s_-]*(?:id|identifier|number|no|(?=[:=#]))"
+    r"|passport|licen[cs]e|ssn|mrn|id|identifier"
+    r")(?:[\s_-]+(?:number|no|id))?"
+    r"""[\s.:=#'"-]+(\w+(?:[./-]\w+)*)"""
+)
+
+
 class IdentifierIndex:
     """Keep ordinary single names separate from values we look for inside sentences."""
     def __init__(self):
         self.whole_names = set()
+        self.labelled_ids = set()
         self.phrases = {}  # number of words -> set of phrases of that length
 
     def add_phrase(self, value):
@@ -96,6 +108,8 @@ class IdentifierIndex:
                 for value in frame[column].unique():
                     if not _too_ordinary(_words(value)):
                         self.add_phrase(value)
+                    elif column not in ("ADDRESS", "BIRTHPLACE") and value.strip():
+                        self.labelled_ids.add(value.strip().casefold())
 
         if file != "patients":
             return
@@ -118,6 +132,10 @@ class IdentifierIndex:
                         self.add_phrase(f"{last} {first}")
 
     def matches(self, value):
+        if self.labelled_ids:
+            for match in _LABELLED_ID.finditer(value.casefold()):
+                if match.group(1) in self.labelled_ids:
+                    return True
         words = _words(value)
         if " ".join(words) in self.whole_names:
             return True

@@ -307,24 +307,56 @@ def test_original_id_in_lab_text_preserves_previous_database(build, tmp_path, so
     assert previous.path.read_bytes() == before
 
 
-@pytest.mark.parametrize("first_id, blocked", [(1, False), (860970, False), (900000001, True)])
-def test_only_long_numeric_ids_are_searched_for(build, first_id, blocked):
-    # Short ones match "type 2" and the metformin code 860975, so good data would be refused.
+@pytest.mark.parametrize("first_id", [1, 495, 860970, 900000001])
+def test_numbered_ids_allow_clinical_numbers_but_block_labelled_ids(build, first_id):
+    # The IDs overlap with type 2, a dose of 500 mg and the drug code 860975.
     t = healthy_folder()
     for i, patient_row in enumerate(t["patients"]):
         number = patient_row[0] = str(first_id + i)
         t["conditions"][i][2:4] = [number, number]
         t["medications"][i][2], t["medications"][i][4] = number, number
         t["observations"][i][1:3] = [number, number]
-        t["conditions"][i][-1] = "Diabetes mellitus type 2"
+        t["conditions"][i][-1] = "Type 2 diabetes, Metformin 500 MG"
     _, data = build(t)
     assert data.research_question().count == 12
-    t["conditions"][0][-1] = f"Patient ID: {t['patients'][0][0]}."
-    if blocked:
-        with pytest.raises(privacy.PrivacyError, match="condition.name"):
-            build(t)
-    else:
+    previous = data.path.read_bytes()
+    t["conditions"][0][-1] = f"A note: Patient ID: {first_id + 3}."
+    with pytest.raises(privacy.PrivacyError) as error:
         build(t)
+    assert str(error.value) == "A real identifier was found in condition.name. Draft discarded."
+    assert not data.path.with_suffix(".draft").exists()
+    assert data.path.read_bytes() == previous
+
+
+@pytest.mark.parametrize("source, column, original, note", [
+    ("patients", 0, "AB1", "Patient ID: AB1"),
+    ("patients", 0, "ABCDEFGH", "Patient ID: ABCDEFGH"),
+    ("conditions", 3, "12345678", "Visit ID: 12345678"),
+    ("medications", 4, "42", "Encounter_ID=42"),
+    ("observations", 2, "7", "Visit #7"),
+    ("medications", 3, "P2", "Payer ID: P2"),
+    ("patients", 5, "ABCDEFGH", "Passport: abcdefgh."),
+    ("patients", 4, "A1", "Driver's licence number: A1"),
+    ("patients", 3, "1234", "SSN: 1234"),
+])
+def test_labelled_id_in_lab_text_is_blocked(build, tmp_path, source, column, original, note):
+    t = healthy_folder()
+    t[source][0][column] = original
+    if source == "patients" and column == 0:
+        t["conditions"][0][2] = t["medications"][0][2] = t["observations"][0][1] = original
+    t["observations"].append(["2017-01-01", t["patients"][0][0], "", "note", "Note", note, "", "text"])
+    with pytest.raises(privacy.PrivacyError) as error:
+        build(t)
+    assert str(error.value) == "A real identifier was found in lab.text_value. Draft discarded."
+    assert not list((tmp_path / "run").glob("clinical.*"))
+
+
+def test_short_ids_require_a_label_and_an_exact_match(build):
+    t = healthy_folder()
+    t["conditions"][0][3] = "4"
+    t["conditions"][0][-1] = "Type 4, visit ID: 40, patient ID: 14, lab 4548-4"
+    _, data = build(t)
+    assert data.research_question().count == 12
 
 
 @pytest.mark.parametrize("placeholder", ["None", "Unknown", "N/A", "0", "X"])
